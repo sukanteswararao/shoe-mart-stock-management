@@ -15,14 +15,14 @@ import { createNativeBarcodeDetector } from "@/lib/scanner";
 type CameraScannerProps = {
   mode: "in" | "out";
   active: boolean;
-  continuous?: boolean;
+  rearm?: number;
   busy?: boolean;
   statusText?: string;
   overlayPrimary?: string;
   overlaySecondary?: string;
   actionLabel: string;
   hintText: string;
-  onBarcodeDetected: (code: string) => void;
+  onBarcodeDetected: (code: string, video: HTMLVideoElement) => void;
   onCaptureFrame: (blob: Blob) => void;
   onError?: (msg: string) => void;
 };
@@ -30,7 +30,7 @@ type CameraScannerProps = {
 export function CameraScanner({
   mode,
   active,
-  continuous = true,
+  rearm,
   busy = false,
   statusText,
   overlayPrimary,
@@ -45,7 +45,7 @@ export function CameraScanner({
   const streamRef = useRef<MediaStream | null>(null);
   const zxingControlsRef = useRef<{ stop: () => void } | null>(null);
   const nativeTimerRef = useRef<number | null>(null);
-  const lastCodeRef = useRef<{ code: string; at: number }>({ code: "", at: 0 });
+  const lastCodeRef = useRef("");
   const onBarcodeRef = useRef(onBarcodeDetected);
 
   const [cameraReady, setCameraReady] = useState(false);
@@ -59,20 +59,17 @@ export function CameraScanner({
     onBarcodeRef.current = onBarcodeDetected;
   }, [onBarcodeDetected]);
 
-  const handleDecoded = useCallback(
-    (raw: string) => {
-      const code = (raw || "").trim();
-      if (!code) return;
-      const now = Date.now();
-      const cooldown = continuous ? 2200 : 1200;
-      if (lastCodeRef.current.code === code && now - lastCodeRef.current.at < cooldown) {
-        return;
-      }
-      lastCodeRef.current = { code, at: now };
-      onBarcodeRef.current(code);
-    },
-    [continuous]
-  );
+  const paused = useRef(false);
+  useEffect(() => { paused.current = busy; }, [busy]);
+  useEffect(() => { lastCodeRef.current = ""; }, [rearm]);
+
+  // A stationary box must never count again just because time elapsed.
+  const handleDecoded = useCallback((raw: string) => {
+    const code = raw.trim();
+    if (!code || paused.current || lastCodeRef.current === code) return;
+    lastCodeRef.current = code;
+    if (videoRef.current) onBarcodeRef.current(code, videoRef.current);
+  }, []);
 
   const stopTracks = useCallback(() => {
     if (nativeTimerRef.current !== null) {
@@ -109,7 +106,7 @@ export function CameraScanner({
       setCameraReady(false);
 
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-        const msg = "Camera requires HTTPS on mobile browsers. Use Upload Photo below instead.";
+        const msg = "Camera requires HTTPS on mobile browsers. Use Label photo below instead.";
         setCameraError(msg);
         onError?.(msg);
         return;
@@ -159,7 +156,7 @@ export function CameraScanner({
             scanning = true;
             try {
               const found = await nativeDetector.detect(videoEl);
-              if (found.length > 0 && found[0].rawValue) {
+              if (!cancelled && found.length > 0 && found[0].rawValue) {
                 handleDecoded(found[0].rawValue);
               }
             } catch {
@@ -172,7 +169,7 @@ export function CameraScanner({
         }
 
         // Engine 2: @zxing/browser fallback (works smoothly on iPhone iOS Safari!)
-        setEngineLabel("Safari Scan");
+        setEngineLabel("Barcode scan");
         const { BrowserMultiFormatReader } = await import("@zxing/browser");
         if (cancelled) return;
         const reader = new BrowserMultiFormatReader();
@@ -187,10 +184,12 @@ export function CameraScanner({
           zxingControlsRef.current = controls;
         }
       } catch (err) {
+        if (cancelled) return;
+        stopTracks();
         const msg =
           err instanceof Error && err.name === "NotAllowedError"
-            ? "Camera permission denied. Allow camera access or tap Upload Photo."
-            : "Unable to open camera on this device. You can still scan using Upload Photo.";
+            ? "Camera permission denied. Allow camera access or tap Label photo."
+            : "Unable to open camera on this device. You can still scan using Label photo.";
         setCameraError(msg);
         onError?.(msg);
       }
@@ -237,15 +236,15 @@ export function CameraScanner({
     );
   }
 
-  const accentBorder = mode === "in" ? "border-[#1B6B46]" : "border-[#B83B2A]";
+  const accentBorder = mode === "in" ? "border-[#2855e4]" : "border-[#242e49]";
   const accentBtn =
     mode === "in"
-      ? "bg-[#1B6B46] hover:bg-[#145537] text-white"
-      : "bg-[#B83B2A] hover:bg-[#992F20] text-white";
+      ? "bg-[#2855e4] hover:bg-[#173bb3] text-white"
+      : "bg-[#242e49] hover:bg-[#10162a] text-white";
   const accentPill =
     mode === "in"
-      ? "bg-white/95 text-[#1B6B46]"
-      : "bg-[#B83B2A] text-white";
+      ? "bg-white/95 text-[#2855e4]"
+      : "bg-[#242e49] text-white";
 
   return (
     <div className="ledger-card overflow-hidden rounded-xl">
@@ -284,7 +283,7 @@ export function CameraScanner({
 
         {/* Corner bracket overlay */}
         {active && cameraReady && (
-          <div className="pointer-events-none absolute inset-4 sm:inset-6">
+          <div className="beam pointer-events-none absolute inset-4 sm:inset-6">
             <div className={`absolute top-0 left-0 h-7 w-7 border-t-[3px] border-l-[3px] rounded-tl-md ${accentBorder}`} />
             <div className={`absolute top-0 right-0 h-7 w-7 border-t-[3px] border-r-[3px] rounded-tr-md ${accentBorder}`} />
             <div className={`absolute bottom-0 left-0 h-7 w-7 border-b-[3px] border-l-[3px] rounded-bl-md ${accentBorder}`} />

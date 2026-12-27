@@ -58,55 +58,55 @@ export function SalesHistoryView({
       {/* Summary Header */}
       <div className="ledger-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3">
         <div>
-          <p className="text-xs font-semibold text-[#6B6860]">Sales Ledger</p>
-          <p className="tabular-nums text-base font-extrabold text-[#1C1B19]">
+          <p className="text-xs font-semibold text-[#60708A]">Sales Ledger</p>
+          <p className="tabular-nums text-base font-extrabold text-[#141E36]">
             {totalUnits} pairs sold · {formatINR(totalRevenue)}
           </p>
         </div>
-        <span className="rounded-md bg-[#F6F0E6] px-2.5 py-1 text-[11px] font-semibold text-[#49473F] tabular-nums">
+        <span className="rounded-md bg-[#EDF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#3F506E] tabular-nums">
           {filtered.length} transactions
         </span>
       </div>
 
       {filtered.length === 0 ? (
         <div className="ledger-card flex flex-col items-center justify-center rounded-xl px-6 py-12 text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-[#F6F0E6] text-[#6B6860]">
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-[#EDF3FF] text-[#60708A]">
             <Receipt className="h-6 w-6" />
           </div>
-          <p className="text-sm font-bold text-[#1C1B19]">No sales logged yet</p>
-          <p className="mt-1 text-xs text-[#6B6860]">
+          <p className="text-sm font-bold text-[#141E36]">No sales logged yet</p>
+          <p className="mt-1 text-xs text-[#60708A]">
             Sales deducted via Stock Out will automatically appear here.
           </p>
         </div>
       ) : (
-        <div className="ledger-card divide-y divide-[#E5E2DC] overflow-hidden rounded-xl">
+        <div className="ledger-card divide-y divide-[#DFE5EE] overflow-hidden rounded-xl">
           {filtered.map((s) => (
             <div
               key={s.id}
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[#F7F6F2]/60"
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[#F5F7FB]/60"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono-code text-xs font-bold text-[#1C1B19]">
+                  <span className="font-mono-code text-xs font-bold text-[#141E36]">
                     {s.article || "—"}
                   </span>
-                  <span className="rounded-md border border-[#E5E2DC] bg-[#F7F6F2] px-1.5 py-0.5 text-[10px] font-bold text-[#1C1B19] tabular-nums">
+                  <span className="rounded-md border border-[#DFE5EE] bg-[#F5F7FB] px-1.5 py-0.5 text-[10px] font-bold text-[#141E36] tabular-nums">
                     Size {s.size}
                   </span>
-                  <span className="text-[11px] text-[#6B6860]">{s.date}</span>
+                  <span className="text-[11px] text-[#60708A]">{s.date}</span>
                 </div>
-                <p className="truncate text-sm font-bold text-[#1C1B19]">{s.productName}</p>
+                <p className="truncate text-sm font-bold text-[#141E36]">{s.productName}</p>
                 {s.nickname && (
-                  <p className="truncate text-[11px] text-[#6B6860]">{s.nickname}</p>
+                  <p className="truncate text-[11px] text-[#60708A]">{s.nickname}</p>
                 )}
               </div>
 
               <div className="flex items-center gap-3">
                 <div className="text-right tabular-nums">
-                  <p className="text-sm font-extrabold text-[#1C1B19]">
+                  <p className="text-sm font-extrabold text-[#141E36]">
                     {formatINR(s.quantity * s.price)}
                   </p>
-                  <p className="text-[11px] font-medium text-[#6B6860]">
+                  <p className="text-[11px] font-medium text-[#60708A]">
                     {s.quantity} × {formatINR(s.price)}
                   </p>
                 </div>
@@ -116,7 +116,7 @@ export function SalesHistoryView({
                     type="button"
                     onClick={() => openEdit(s)}
                     aria-label="Edit sale"
-                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E5E2DC] bg-white text-[#49473F] hover:bg-[#F7F6F2]"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#DFE5EE] bg-white text-[#3F506E] hover:bg-[#F5F7FB]"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
@@ -138,16 +138,16 @@ export function SalesHistoryView({
       {/* Edit Sale Modal */}
       {editing && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1B19]/45 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#141E36]/45 p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) setEditing(null);
           }}
         >
-          <div className="w-full max-w-sm rounded-2xl border border-[#E5E2DC] bg-white p-5 shadow-xl">
+          <div className="w-full max-w-sm rounded-2xl border border-[#DFE5EE] bg-white p-5 shadow-xl">
             <div className="mb-4 flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-base font-bold text-[#1C1B19]">Edit Sale</h3>
-                <p className="text-xs text-[#6B6860]">
+                <h3 className="text-base font-bold text-[#141E36]">Edit Sale</h3>
+                <p className="text-xs text-[#60708A]">
                   <span className="font-mono-code font-semibold">{editing.article}</span> ·{" "}
                   Size {editing.size} · {editing.productName}
                 </p>
@@ -155,7 +155,7 @@ export function SalesHistoryView({
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E2DC] text-[#49473F]"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DFE5EE] text-[#3F506E]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -163,7 +163,7 @@ export function SalesHistoryView({
 
             <form onSubmit={handleSave} className="space-y-3.5">
               <label className="block">
-                <span className="mb-1 block text-xs font-semibold text-[#49473F]">
+                <span className="mb-1 block text-xs font-semibold text-[#3F506E]">
                   Quantity Sold
                 </span>
                 <input
@@ -172,15 +172,15 @@ export function SalesHistoryView({
                   required
                   value={qtyDraft}
                   onChange={(e) => setQtyDraft(e.target.value)}
-                  className="tabular-nums min-h-[44px] w-full rounded-lg border border-[#E5E2DC] bg-[#F7F6F2] px-3 text-sm font-bold text-[#1C1B19] focus:border-[#1B6B46] focus:bg-white focus:outline-none"
+                  className="tabular-nums min-h-[44px] w-full rounded-lg border border-[#DFE5EE] bg-[#F5F7FB] px-3 text-sm font-bold text-[#141E36] focus:border-[#2855DF] focus:bg-white focus:outline-none"
                 />
-                <span className="mt-1 block text-[11px] text-[#6B6860]">
+                <span className="mt-1 block text-[11px] text-[#60708A]">
                   Inventory count will automatically adjust.
                 </span>
               </label>
 
               <label className="block">
-                <span className="mb-1 block text-xs font-semibold text-[#49473F]">
+                <span className="mb-1 block text-xs font-semibold text-[#3F506E]">
                   Selling Price per Pair (₹)
                 </span>
                 <input
@@ -190,7 +190,7 @@ export function SalesHistoryView({
                   required
                   value={priceDraft}
                   onChange={(e) => setPriceDraft(e.target.value)}
-                  className="tabular-nums min-h-[44px] w-full rounded-lg border border-[#E5E2DC] bg-[#F7F6F2] px-3 text-sm font-bold text-[#1C1B19] focus:border-[#1B6B46] focus:bg-white focus:outline-none"
+                  className="tabular-nums min-h-[44px] w-full rounded-lg border border-[#DFE5EE] bg-[#F5F7FB] px-3 text-sm font-bold text-[#141E36] focus:border-[#2855DF] focus:bg-white focus:outline-none"
                 />
               </label>
 
@@ -198,14 +198,14 @@ export function SalesHistoryView({
                 <button
                   type="button"
                   onClick={() => setEditing(null)}
-                  className="min-h-[42px] rounded-lg border border-[#E5E2DC] bg-white px-4 text-xs font-bold text-[#49473F] hover:bg-[#F7F6F2]"
+                  className="min-h-[42px] rounded-lg border border-[#DFE5EE] bg-white px-4 text-xs font-bold text-[#3F506E] hover:bg-[#F5F7FB]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="min-h-[42px] rounded-lg bg-[#1B6B46] px-4 text-xs font-bold text-white hover:bg-[#145537] disabled:opacity-50"
+                  className="min-h-[42px] rounded-lg bg-[#2855DF] px-4 text-xs font-bold text-white hover:bg-[#173BB3] disabled:opacity-50"
                 >
                   {saving ? "Saving..." : "Save Changes"}
                 </button>

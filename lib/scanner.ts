@@ -153,10 +153,11 @@ export async function runOnDeviceOcr(
 export async function extractProductFromImage(
   file: File | Blob,
   defaults: { itemType: ItemType; qualityTier: QualityTier },
-  onStatus?: (msg: string) => void
+  onStatus?: (msg: string) => void,
+  detectedCode?: string
 ): Promise<ScannedLabel> {
   onStatus?.("Checking barcode...");
-  const barcode = await decodeBarcodeFromFile(file);
+  const barcode = detectedCode || await decodeBarcodeFromFile(file);
   const barcodeParsed = barcode
     ? parseBarcodePayload(barcode, defaults)
     : null;
@@ -187,7 +188,10 @@ export async function extractProductFromImage(
       barcode: barcode || undefined,
     },
     (pct) => onStatus?.(`Reading label text (${pct}%)...`)
-  );
+  ).catch(error => {
+    if (barcodeParsed) return barcodeParsed;
+    throw error;
+  });
 
   // Merge barcode + OCR cleanly
   return {

@@ -11,7 +11,7 @@ const KNOWN_BRANDS: Array<{ name: string; aliases: string[]; tier: QualityTier }
   { name: "Liberty", aliases: ["LIBERTY", "FORCE 10", "GLIDERS", "SENORITA"], tier: "Company" },
   { name: "Action", aliases: ["ACTION"], tier: "Company" },
   { name: "Lakhani", aliases: ["LAKHANI"], tier: "Company" },
-  { name: "Khadims", aliases: ["KHADIM", "KHADIMS", "PRO", "CLEO"], tier: "Company" },
+  { name: "Khadims", aliases: ["KHADIM", "KHADIMS", "CLEO"], tier: "Company" },
   { name: "Adidas", aliases: ["ADIDAS"], tier: "Company" },
   { name: "Nike", aliases: ["NIKE"], tier: "Company" },
   { name: "Puma", aliases: ["PUMA"], tier: "Company" },
@@ -98,7 +98,7 @@ export function parseLabelText(
   // 2. Detect Article / Model / Style Number
   let article = "";
   const articlePatterns = [
-    /(?:ARTICLE|ART\.?|STYLE|MODEL|ITEM\s*CODE|CODE)\s*(?:NO\.?|#|:|-|\s)\s*([A-Z0-9][A-Z0-9\-/]{1,16})/i,
+    /(?:ARTICLE|ART\.?|STYLE|MODEL|ITEM\s*CODE|CODE)\s*(?:NO\.?\s*[:#-]?|#|:|-|\s)\s*([A-Z0-9][A-Z0-9\-/]{1,16})/i,
     /\b([A-Z]{2,4}[-][0-9]{2,5}[A-Z]?)\b/,
     /\b((?:PAR|WLK|BAT|CMP|SPX|FLT|VKC|RLX|LIB|ACT)[A-Z0-9\-]{1,10})\b/i,
   ];
@@ -106,7 +106,7 @@ export function parseLabelText(
     const match = text.match(regex);
     if (match && match[1]) {
       article = match[1].toUpperCase().replace(/[^A-Z0-9\-/]/g, "");
-      if (article.length >= 2 && !/^(MRP|SIZE|RS|IND|QTY|DATE|MFD|PKD)$/i.test(article)) {
+      if (article.length >= 2 && article !== company.toUpperCase() && !/^(MRP|SIZE|RS|IND|QTY|DATE|MFD|PKD)$/i.test(article)) {
         break;
       }
       article = "";
@@ -116,8 +116,8 @@ export function parseLabelText(
   // 3. Detect Size
   let size = "";
   const sizePatterns = [
-    /(?:SIZE|SZ)\s*(?:NO\.?|#|:|-|\s)\s*(M[1-5]|K(?:[5-9]|1[0-3])|1[0-4]|[5-9])\b/i,
-    /\b(?:UK|IND|INDIA)\s*[:.\-\s]?\s*(1[0-4]|[5-9])\b/i,
+    /(?:SIZE|SZ)\s*(?:NO\.?|#|:|-|\s)\s*(?:(?:UK|IND)\s*)?0?(M[1-5]|K(?:[5-9]|1[0-3])|1[0-4]|[5-9])\b/i,
+    /\b(?:UK|IND|INDIA)\s*[:.\-\s]?\s*0?(1[0-4]|[5-9])\b/i,
     /\b(M[1-5]|K(?:[5-9]|1[0-3]))\b/i,
   ];
   for (const regex of sizePatterns) {
@@ -136,24 +136,24 @@ export function parseLabelText(
     /(?:M\.?\s*R\.?\s*P\.?|MAX\.?\s*RETAIL\s*PRICE)\s*(?:RS\.?|INR|₹|:|-|\s)*([1-9][0-9]{1,4}(?:\.[0-9]{1,2})?)/i
   );
   if (mrpMatch && mrpMatch[1]) {
-    mrp = Math.round(Number(mrpMatch[1]));
+    mrp = Number(mrpMatch[1]);
   } else {
     const rupeeMatch = text.match(/[₹]\s*([1-9][0-9]{1,4}(?:\.[0-9]{1,2})?)/);
     if (rupeeMatch && rupeeMatch[1]) {
-      mrp = Math.round(Number(rupeeMatch[1]));
+      mrp = Number(rupeeMatch[1]);
     } else {
       const rsMatch = upper.match(/\bRS\.?\s*([1-9][0-9]{1,4})(?:\s*\/-)?/);
       if (rsMatch && rsMatch[1]) {
-        mrp = Math.round(Number(rsMatch[1]));
+        mrp = Number(rsMatch[1]);
       }
     }
   }
 
   const rateMatch = upper.match(
-    /(?:RATE|NET\s*RATE|PRICE|COST|W\.?S\.?P\.?)\s*(?:RS\.?|INR|₹|:|-|\s)*([1-9][0-9]{1,4}(?:\.[0-9]{1,2})?)/i
+    /(?:PURCHASE\s*(?:RATE|PRICE)|NET\s*RATE|COST|W\.?S\.?P\.?)\s*(?:RS\.?|INR|₹|:|-|\s)*([1-9][0-9]{1,4}(?:\.[0-9]{1,2})?)/i
   );
   if (rateMatch && rateMatch[1]) {
-    purchasePrice = Math.round(Number(rateMatch[1]));
+    purchasePrice = Number(rateMatch[1]);
     if (!mrp && defaults?.itemType === "Loose") {
       mrp = purchasePrice;
     }
@@ -218,7 +218,7 @@ export function parseLabelText(
     size: size || undefined,
     mrp,
     purchasePrice,
-    sellingPrice: mrp || purchasePrice,
+    sellingPrice: mrp,
     colour: colour || undefined,
     category,
     itemType: defaults?.itemType || "Box",
@@ -245,13 +245,15 @@ export function parseBarcodePayload(
       const parsed = JSON.parse(code);
       return {
         barcode: code,
-        company: parsed.company || parsed.brand,
-        model: parsed.model || parsed.name,
-        article: parsed.article || parsed.art,
+        company: String(parsed.company || parsed.brand || ""),
+        brand: String(parsed.brand || parsed.company || ""),
+        model: String(parsed.model || parsed.name || ""),
+        article: String(parsed.article || parsed.art || ""),
         size: normalizeSize(String(parsed.size || "")),
         mrp: parsed.mrp ? Number(parsed.mrp) : undefined,
         sellingPrice: parsed.sellingPrice || parsed.price || parsed.mrp ? Number(parsed.sellingPrice || parsed.price || parsed.mrp) : undefined,
-        colour: parsed.colour || parsed.color,
+        purchasePrice: Number(parsed.purchasePrice) || undefined,
+        colour: String(parsed.colour || parsed.color || ""),
         itemType: parsed.itemType || defaults?.itemType || "Box",
         qualityTier: parsed.qualityTier || defaults?.qualityTier || "Company",
         source: "barcode",
@@ -268,6 +270,8 @@ export function parseBarcodePayload(
     return {
       barcode: code,
       article: parts[0] || undefined,
+      colour: parts[3] || undefined,
+      company: parts[4] || undefined,
       size: normalizeSize(parts[1] || ""),
       mrp: parts[2] ? Number(parts[2]) : undefined,
       sellingPrice: parts[2] ? Number(parts[2]) : undefined,
@@ -280,7 +284,7 @@ export function parseBarcodePayload(
 
   // Standard alphanumeric Code128/Code39 or numeric EAN-13/UPC
   const isPureDigits = /^\d{8,14}$/.test(code);
-  const articleGuess = isPureDigits ? code.slice(-6) : code.toUpperCase();
+  const articleGuess = isPureDigits ? undefined : code.toUpperCase();
 
   return {
     barcode: code,

@@ -72,7 +72,7 @@ export function getProductStatus(p: Product): "In Stock" | "Low Stock" | "Out of
 }
 
 export function getProductDisplayName(p: Product): string {
-  const brand = (p.company || p.brand || "").trim();
+  const brand = (p.brand || p.company || "").trim();
   const model = (p.model || "").trim();
   if (!brand) return model || p.article || "Unnamed Footwear";
   if (!model) return brand;
@@ -88,66 +88,25 @@ export function formatINR(value: number): string {
   })}`;
 }
 
-/**
- * Find an existing grouped product row by:
- * 1) Exact barcode match
- * 2) Normalized article match (preferring same brand/company if both exist)
- * 3) Fallback model match when article matches loosely
- */
+/** A code identifies one product. Never guess between multiple brands. */
 export function findMatchingProduct(
   products: Product[],
-  query: { barcode?: string; article?: string; company?: string; model?: string }
+  query: { barcode?: string; article?: string; company?: string; brand?: string }
 ): Product | undefined {
-  const normBarcode = normalizeBarcode(query.barcode || "");
-  if (normBarcode) {
-    const byBarcode = products.find((p) =>
-      (p.barcodes || []).some((b) => normalizeBarcode(b) === normBarcode)
-    );
-    if (byBarcode) return byBarcode;
-
-    // Some shops print article directly as Code128 barcode
-    const normCodeAsArticle = normalizeArticleKey(normBarcode);
-    if (normCodeAsArticle.length >= 2) {
-      const byCodeArticle = products.find(
-        (p) => normalizeArticleKey(p.article) === normCodeAsArticle
-      );
-      if (byCodeArticle) return byCodeArticle;
-    }
+  const code = normalizeBarcode(query.barcode || "");
+  if (code) {
+    const hits = products.filter(p => p.barcodes.some(b => normalizeBarcode(b) === code));
+    if (hits.length) return hits.length === 1 ? hits[0] : undefined;
   }
-
-  const normArt = normalizeArticleKey(query.article || "");
-  const normCompany = normalizeBrandKey(query.company || "");
-
-  if (normArt) {
-    // 1. Prefer exact article + brand match
-    if (normCompany) {
-      const exactBoth = products.find(
-        (p) =>
-          normalizeArticleKey(p.article) === normArt &&
-          (normalizeBrandKey(p.company) === normCompany ||
-            normalizeBrandKey(p.brand) === normCompany)
-      );
-      if (exactBoth) return exactBoth;
-    }
-
-    // 2. Group by article number across sizes even if OCR missed the brand name
-    const byArticle = products.find(
-      (p) => normalizeArticleKey(p.article) === normArt
-    );
-    if (byArticle) return byArticle;
-  }
-
-  // 3. Fallback: match by normalized model if article is empty
-  if (!normArt && query.model) {
-    const normModel = normalizeArticleKey(query.model);
-    if (normModel.length >= 3) {
-      return products.find(
-        (p) => normalizeArticleKey(p.model) === normModel
-      );
-    }
-  }
-
-  return undefined;
+  const article = normalizeArticleKey(query.article || (/^[a-z0-9-]+$/i.test(code) ? code : ""));
+  if (!article) return;
+  const brand = normalizeBrandKey(query.brand || query.company || "");
+  const hits = products.filter(p =>
+    normalizeArticleKey(p.article) === article &&
+    (!brand || normalizeBrandKey(p.brand || p.company) === brand ||
+      (!query.brand && normalizeBrandKey(p.company) === brand))
+  );
+  return hits.length === 1 ? hits[0] : undefined;
 }
 
 /**
@@ -163,6 +122,10 @@ export function buildSizesStockPayload(product: {
   qualityTier?: QualityTier;
   barcodes?: string[];
   lastScannedAt?: string;
+  boxDetails?: ProductMeta["boxDetails"];
+  barcodeSizes?: Record<string, string>;
+  revision?: string;
+  costs?: ProductMeta['costs'];
 }) {
   const meta: ProductMeta = {
     nickname: (product.nickname || "").trim(),
@@ -172,6 +135,10 @@ export function buildSizesStockPayload(product: {
     barcodes: Array.from(
       new Set((product.barcodes || []).map(normalizeBarcode).filter(Boolean))
     ),
+    boxDetails: product.boxDetails || {},
+    barcodeSizes: product.barcodeSizes || {},
+    costs: product.costs,
+    revision: product.revision,
     lastScannedAt: product.lastScannedAt || new Date().toISOString(),
   };
 
@@ -199,7 +166,7 @@ export function mapDbProduct(row: any): Product {
     category: row.category || "Slippers",
     colour: row.colour || "",
     purchasePrice,
-    mrp: rawMrp > 0 ? rawMrp : sellingPrice,
+    mrp: rawMrp,
     sellingPrice,
     nickname: (meta.nickname ?? row?.nickname ?? "") as string,
     itemType: (meta.itemType ?? row?.item_type ?? "Box") as ItemType,
@@ -209,6 +176,10 @@ export function mapDbProduct(row: any): Product {
     sold: sizesData.sold || {},
     photoUrl: row.photo_url || "",
     createdAt: row.created_at,
+    boxDetails: meta.boxDetails || {},
+    barcodeSizes: meta.barcodeSizes || {},
+    costs: meta.costs,
+    revision: meta.revision,
     lastScannedAt: meta.lastScannedAt,
   };
 }
@@ -216,7 +187,10 @@ export function mapDbProduct(row: any): Product {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function mapDbSale(row: any, productsById?: Map<string, Product>): Sale {
   const matched = row.product_id ? productsById?.get(String(row.product_id)) : undefined;
+  const recorded = matched?.costs?.findLast(c => Date.parse(c.from) <= Date.parse(row.created_at));
   return {
+    unitCost: recorded?.value ?? matched?.purchasePrice,
+    estimatedCost: !recorded,
     id: String(row.id),
     productId: row.product_id ? String(row.product_id) : undefined,
     productName: row.product_name || matched?.model || "Footwear Item",
@@ -237,14 +211,6 @@ export function mapDbSale(row: any, productsById?: Map<string, Product>): Sale {
 
 export function createEmptySizeMap(): Record<string, number> {
   return Object.fromEntries(ALL_SIZES.map((s) => [s, 0]));
-}
-
-export function createSizeSnapshot(p: Product, changedSize: string) {
-  return getActiveSizes(p).map((size) => ({
-    size,
-    available: getAvailableForSize(p, size),
-    isChanged: size === changedSize,
-  }));
 }
 
 export function isSameLocalDay(isoDate: string): boolean {

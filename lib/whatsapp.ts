@@ -8,7 +8,8 @@ import {
 } from "./inventory";
 import { ALL_SIZES, Product, Sale } from "./types";
 
-export type ReportTimeframe = "Weekly" | "Monthly" | "On-Demand";
+export type Expense = { id: string; date: string; name: string; amount: number };
+export type ReportTimeframe = "Today" | "Weekly" | "Monthly" | "On-Demand";
 
 export type ReportOptions = {
   timeframe: ReportTimeframe;
@@ -17,142 +18,109 @@ export type ReportOptions = {
   includeStock: boolean;
   includeSold: boolean;
   includePhotos: boolean;
+  expenses?: Expense[];
 };
 
+export function dayKey(d = new Date()) {
+  return [d.getFullYear(), String(d.getMonth()+1).padStart(2,"0"), String(d.getDate()).padStart(2,"0")].join("-");
+}
+
+function reportRange(options: ReportOptions) {
+  if (options.timeframe === "On-Demand")
+    return [options.customStartDate || "", options.customEndDate || ""];
+  const start = new Date();
+  start.setDate(start.getDate() - (options.timeframe === "Weekly" ? 6 : options.timeframe === "Monthly" ? 29 : 0));
+  return [dayKey(start), dayKey()];
+}
+
+function inRange(day: string, [start, end]: string[]) {
+  return (!start || day >= start) && (!end || day <= end);
+}
+
 export function filterSalesForReport(sales: Sale[], options: ReportOptions): Sale[] {
-  const now = new Date();
-  if (options.timeframe === "Weekly") {
-    const cutoff = new Date(now);
-    cutoff.setDate(cutoff.getDate() - 7);
-    return sales.filter((s) => new Date(s.createdAt) >= cutoff);
-  }
-  if (options.timeframe === "Monthly") {
-    const cutoff = new Date(now);
-    cutoff.setDate(cutoff.getDate() - 30);
-    return sales.filter((s) => new Date(s.createdAt) >= cutoff);
-  }
-
-  // On-Demand: optional custom range, else all sales
-  return sales.filter((s) => {
-    const t = new Date(s.createdAt).getTime();
-    if (options.customStartDate) {
-      const start = new Date(options.customStartDate).setHours(0, 0, 0, 0);
-      if (t < start) return false;
-    }
-    if (options.customEndDate) {
-      const end = new Date(options.customEndDate).setHours(23, 59, 59, 999);
-      if (t > end) return false;
-    }
-    return true;
-  });
+  const range = reportRange(options);
+  return sales.filter(s => inRange(dayKey(new Date(s.createdAt)), range));
 }
 
-function getDateRangeLabel(options: ReportOptions): string {
-  const fmt = (d: Date) =>
-    d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-  const now = new Date();
-
-  if (options.timeframe === "Weekly") {
-    const start = new Date(now);
-    start.setDate(start.getDate() - 7);
-    return `${fmt(start)} – ${fmt(now)}`;
-  }
-  if (options.timeframe === "Monthly") {
-    const start = new Date(now);
-    start.setDate(start.getDate() - 30);
-    return `${fmt(start)} – ${fmt(now)}`;
-  }
-  if (options.customStartDate || options.customEndDate) {
-    const s = options.customStartDate ? fmt(new Date(options.customStartDate)) : "Start";
-    const e = options.customEndDate ? fmt(new Date(options.customEndDate)) : fmt(now);
-    return `${s} – ${e}`;
-  }
-  return `As of ${fmt(now)}`;
+export function expensesForReport(options: ReportOptions) {
+  const range = reportRange(options);
+  return (options.expenses || []).filter(e => inRange(e.date, range));
 }
 
-export function buildWhatsAppReportText(
-  products: Product[],
-  sales: Sale[],
-  options: ReportOptions
-): string {
-  const title =
-    options.timeframe === "Weekly"
-      ? "WEEKLY REPORT"
-      : options.timeframe === "Monthly"
-      ? "MONTHLY REPORT"
-      : "ON-DEMAND REPORT";
-
-  const lines: string[] = [];
-  lines.push(`*SHOE MART — ${title}*`);
-  lines.push(getDateRangeLabel(options));
-  lines.push("");
-
-  if (options.includeStock) {
-    const totalAvail = products.reduce((sum, p) => sum + getProductAvailable(p), 0);
-    lines.push(`*AVAILABLE STOCK (${totalAvail} pairs)*`);
-    if (products.length === 0) {
-      lines.push("• No products in ledger yet.");
-    } else {
-      products.forEach((p) => {
-        const avail = getProductAvailable(p);
-        const status = getProductStatus(p);
-        const active = getActiveSizes(p)
-          .map((s) => `${s}:${getAvailableForSize(p, s)}`)
-          .filter((entry) => !entry.endsWith(":0"));
-        const label = p.nickname
-          ? `${p.article} (${p.nickname})`
-          : `${p.article} (${getProductDisplayName(p)})`;
-        const flag = status === "Out of Stock" ? " [OUT]" : status === "Low Stock" ? " [LOW]" : "";
-        const pricePart = p.itemType === "Loose" ? ` · ${formatINR(p.sellingPrice)}` : ` · ${formatINR(p.sellingPrice)}`;
-        const sizesPart = active.length > 0 ? ` [${active.join(", ")}]` : "";
-        lines.push(`• ${label}: ${avail} pcs${pricePart}${sizesPart}${flag}`);
-      });
+export function totals(sales: Sale[], expenses: Expense[]) {
+  let revenue = 0, cost = 0, missing = 0, pairs = 0, estimated = false;
+  let min = Infinity, max = 0;
+  for (const sale of sales) {
+    revenue += Math.round(sale.price * 100) * sale.quantity;
+    pairs += sale.quantity;
+    min = Math.min(min, sale.price);
+    max = Math.max(max, sale.price);
+    if (!sale.unitCost || sale.unitCost < 0) missing += sale.quantity;
+    else {
+      cost += Math.round(sale.unitCost * 100) * sale.quantity;
+      estimated ||= !!sale.estimatedCost;
     }
-    lines.push("");
   }
+  const overhead = expenses.reduce((n,e) => n + Math.round(e.amount * 100), 0);
+  return {
+    pairs, min: pairs ? min : 0, max, missing, estimated,
+    revenue: revenue / 100, cost: cost / 100, overhead: overhead / 100,
+    gross: missing ? null : (revenue - cost) / 100,
+    net: missing ? null : (revenue - cost - overhead) / 100,
+  };
+}
 
+export function buildWhatsAppReportText(products: Product[], sales: Sale[], options: ReportOptions) {
+  const [start, end] = reportRange(options);
+  const date = (value: string) => new Date(value + "T12:00:00").toLocaleDateString("en-IN",
+    { day:"numeric",month:"short",year:"numeric" });
+  const period = !start && !end ? "All dates" : start === end ? date(start) :
+    (start ? date(start) : "Start") + " – " + (end ? date(end) : "Now");
+  const lines = ["*SHOE MART*", period, ""];
   if (options.includeSold) {
     const filtered = filterSalesForReport(sales, options);
-    const totalSoldPairs = filtered.reduce((sum, s) => sum + s.quantity, 0);
-    const totalRevenue = filtered.reduce((sum, s) => sum + s.quantity * s.price, 0);
-
-    lines.push(`*SOLD SUMMARY (${totalSoldPairs} pairs · ${formatINR(totalRevenue)})*`);
-    if (filtered.length === 0) {
-      lines.push("• No sales recorded in this period.");
+    const expenses = expensesForReport(options);
+    const f = totals(filtered, expenses);
+    lines.push("*SALES & COSTS*", "Pairs sold  " + f.pairs, "Sales revenue  " + formatINR(f.revenue));
+    if (f.pairs) lines.push("Min / max per pair  " + formatINR(f.min) + " / " + formatINR(f.max));
+    lines.push((f.missing ? "Known cost of sold pairs  " : "Cost of sold pairs  ") + formatINR(f.cost));
+    if (f.gross !== null) lines.push((f.gross >= 0 ? "Gross profit  " : "Gross loss  ") + formatINR(Math.abs(f.gross)));
+    lines.push("Shop expenses  " + formatINR(f.overhead));
+    if (f.net === null) {
+      lines.push("*Profit pending* · Missing purchase cost for " + f.missing + " pair(s).");
     } else {
-      const grouped = new Map<
-        string,
-        { label: string; size: string; qty: number; total: number }
-      >();
-      filtered.forEach((s) => {
-        const key = `${s.article}|${s.size}`;
-        const existing = grouped.get(key);
-        const label = s.article || s.productName;
-        if (existing) {
-          existing.qty += s.quantity;
-          existing.total += s.quantity * s.price;
-        } else {
-          grouped.set(key, {
-            label,
-            size: s.size,
-            qty: s.quantity,
-            total: s.quantity * s.price,
-          });
-        }
-      });
-
-      Array.from(grouped.values())
-        .sort((a, b) => b.qty - a.qty)
-        .forEach((row) => {
-          lines.push(
-            `• ${row.label} (Size ${row.size}): ${row.qty} pcs — ${formatINR(row.total)}`
-          );
-        });
+      lines.push("Total cost  " + formatINR(f.cost + f.overhead),
+        "*" + (f.estimated ? "Estimated " : "") + (f.net >= 0 ? "Net profit  " : "Net loss  ") + formatINR(Math.abs(f.net)) + "*");
     }
-    lines.push("");
+    if (f.estimated) lines.push("Earlier sales use the article’s current purchase price.");
+    lines.push("Includes expenses recorded on this device.");
+    if (expenses.length) {
+      lines.push("", "*SHOP EXPENSES*");
+      expenses.forEach(e => lines.push("• " + date(e.date) + " · " + e.name + " · " + formatINR(e.amount)));
+    }
+    if (filtered.length) lines.push("", "*SOLD BY SIZE*");
+    const groups = new Map<string, { label: string; qty: number; amount: number }>();
+    for (const sale of filtered) {
+      const key = JSON.stringify([sale.productId || sale.productName, sale.article, sale.size]);
+      const group = groups.get(key) || {
+        label: sale.productName + " #" + sale.article + " · Size " + sale.size, qty: 0, amount: 0,
+      };
+      group.qty += sale.quantity;
+      group.amount += sale.price * sale.quantity;
+      groups.set(key, group);
+    }
+    for (const g of groups.values()) lines.push("• " + g.label + " × " + g.qty + " · " + formatINR(g.amount));
   }
-
-  lines.push("_Sent from Shoe Mart Ledger_");
+  if (options.includeStock) {
+    const count = products.reduce((n,p) => n + getProductAvailable(p), 0);
+    const low = products.filter(p => getProductStatus(p) !== "In Stock").length;
+    lines.push("", "*CURRENT STOCK* · " + count + " pairs", products.length + " articles · " + low + " low or empty");
+    for (const p of products) {
+      const sizes = getActiveSizes(p).map(s => s + "×" + getAvailableForSize(p,s)).join("  ");
+      lines.push("• " + (p.nickname || getProductDisplayName(p)) + " #" + p.article + " " + p.colour +
+        " · " + formatINR(p.sellingPrice) + " · " + getProductAvailable(p) + " pairs", sizes);
+    }
+  }
   return lines.join("\n").trim();
 }
 

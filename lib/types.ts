@@ -30,6 +30,10 @@ export type ProductMeta = {
   qualityTier?: QualityTier;
   barcodes?: string[];
   lastScannedAt?: string;
+  revision?: string;
+  costs?: { from: string; value: number }[];
+  boxDetails?: Record<string, { colour: string; mrp: number }>;
+  barcodeSizes?: Record<string, string>;
 };
 
 export type Product = {
@@ -52,6 +56,10 @@ export type Product = {
   photoUrl?: string;
   createdAt?: string;
   lastScannedAt?: string;
+  revision?: string;
+  costs?: { from: string; value: number }[];
+  boxDetails?: Record<string, { colour: string; mrp: number }>;
+  barcodeSizes?: Record<string, string>;
 };
 
 export type Sale = {
@@ -63,6 +71,8 @@ export type Sale = {
   size: string;
   quantity: number;
   price: number;
+  unitCost?: number;
+  estimatedCost?: boolean;
   date: string;
   createdAt: string;
 };
@@ -92,31 +102,4 @@ export type ScannedLabel = {
   confidence: "high" | "medium" | "low";
   photoFile?: File | null;
   photoPreview?: string;
-};
-
-export type RecentDeduction = {
-  id: string;
-  saleId?: string;
-  productId: string;
-  productName: string;
-  article: string;
-  nickname?: string;
-  size: string;
-  quantity: number;
-  price: number;
-  prevAvailable: number;
-  newAvailable: number;
-  photoUrl?: string;
-  timestamp: string;
-};
-
-export type GroupedUpdateBanner = {
-  productId: string;
-  article: string;
-  productName: string;
-  size: string;
-  addedQty: number;
-  isNewProduct: boolean;
-  sizeSnapshot: Array<{ size: string; available: number; isChanged: boolean }>;
-  timestamp: string;
 };
