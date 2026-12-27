@@ -2,6 +2,15 @@ import { normalizeSize } from "./inventory";
 import { ItemType, QualityTier, ScannedLabel } from "./types";
 
 const KNOWN_BRANDS: Array<{ name: string; aliases: string[]; tier: QualityTier }> = [
+  { name: "Indus Gold", aliases: ["INDUS GOLD", "INDUSGOLD"], tier: "Company" },
+  { name: "Indus", aliases: ["INDUS", "BACHAPAN SE PEHNO", "BACHPAN SE PEHNO"], tier: "Company" },
+  { name: "Goodland", aliases: ["GOODLAND"], tier: "Company" },
+  { name: "Gel-lite", aliases: ["GEL-LITE", "GEL LITE"], tier: "Company" },
+  { name: "Walkline", aliases: ["WALKLINE", "WALK LINE"], tier: "Company" },
+  { name: "Redwood", aliases: ["REDWOOD"], tier: "Company" },
+  { name: "Florex", aliases: ["FLOREX"], tier: "Company" },
+  { name: "Orose", aliases: ["OROSE"], tier: "Company" },
+  { name: "B4U", aliases: ["B4U"], tier: "Company" },
   { name: "Paragon", aliases: ["PARAGON", "PAR-", "PAR "], tier: "Company" },
   { name: "Bata", aliases: ["BATA", "COMFIT", "NORTH STAR", "WEINBRENNER", "POWER"], tier: "Company" },
   { name: "Campus", aliases: ["CAMPUS", "CMP-"], tier: "Company" },
@@ -50,7 +59,7 @@ const KNOWN_COLOURS = [
   "PEACH",
   "CREAM",
   "COFFEE",
-  "MEHANDI",
+  "MEHANDI", "BRONZ", "CHERRY", "CHR", "BR", "BK",
   "GOLD",
   "SILVER",
 ];
@@ -61,7 +70,7 @@ const COLOUR_MAP: Record<string, string> = {
   BLU: "Blue",
   WHT: "White",
   GRN: "Green",
-  GRAY: "Grey",
+  GRAY: "Grey", CHR: "CHR", BR: "BR", BK: "BK",
 };
 
 function titleCase(str: string): string {
@@ -79,10 +88,14 @@ export function parseLabelText(
 ): ScannedLabel {
   // Exclude factory and address blocks, including wrapped continuations, but
   // retain the product fields when a label places them after the address.
-  const field = /\b(?:BRAND|COMPANY|ART(?:ICLE)?|MODEL|STYLE|S[I1]ZE|SZ|UK|COLOU?R|CLR|M[. ]*R[. ]*P|MAXIMUM RETAIL PRICE)\b/i;
+  const original = (rawText || "").replace(/\r/g,"").replace(/[|¦]/g," ").replace(/[–—]/g,"-");
+  // A brand can be printed in the marketing line. Use only a known brand,
+  // never the factory, contact or address as the shop's company.
+  const contextBrand = original.match(/\b(?:INDUS\s+FOOTPRINT|INDUSSHOESINDIA|WALKAROO\s+INTERNATIONAL|WALKAROO\.IN)\b/i)?.[0];
+  const field = /\b(?:BRAND|COMPANY|ART(?:ICLE)?|MODEL|STYLE|S[I1]ZE|SZ|UK|COL(?:OU?R)?|CLR|M[. ]*R[. ]*P|MAXIMUM RETAIL PRICE)\b/i;
   const metadata = /\b(?:MANUFACTURED|MANUFACTURER|MARKETED|FACTORY|REGD|OFFICE|CUSTOMER CARE|ADDRESS|PACKED BY|MFG|MFD|MADE IN|PINCODE|GSTIN|TALUK|DISTRICT|ROAD|INDUSTRIAL|EMAIL|PHONE|PLOT NO)\b/i;
   let inAddress = false;
-  const text = (rawText || "").split(/\r?\n/).map(line=>{
+  const text = original.split(/\r?\n/).map(line=>{
     const start = line.search(metadata);
     const prefix = start >= 0 ? line.slice(0,start).trim() : line;
     if (start >= 0) {
@@ -99,7 +112,13 @@ export function parseLabelText(
     return inAddress ? "" : line;
   }).join("\n").trim();
   // OCR often separates boxed values from their headings with blank lines.
-  const upper = text.toUpperCase().replace(/\n\s*\n/g, "\n").replace(/[ \t]+/g, " ");
+  const upper = text.toUpperCase()
+    .replace(/\b(?:S[1I]Z[EF]|5IZE)\b/g,"SIZE")
+    .replace(/\b(?:C[0O][L1]|C[0O]L[0O]U?R|CO(?= *:))\b/g,"COL")
+    .replace(/\bART[ .]*N[0O]\b/g,"ART NO")
+    // A column break can detach the final article digit before the IS mark.
+    .replace(/\b(ART[. :#-]*\d{3,6}) +(\d)(?=\s+IS\s+\d{4}\b)/g,"$1$2")
+    .replace(/\bMR[PР]\b/g,"MRP").replace(/\n\s*\n/g, "\n").replace(/[ \t]+/g, " ");
   const lines = text
     .split("\n")
     .map((l) => l.trim())
@@ -108,8 +127,10 @@ export function parseLabelText(
   // 1. Detect Brand / Company
   let company = "";
   let qualityTier: QualityTier = defaults?.qualityTier || "Normal";
+  const brandText = upper.replace(/[^A-Z0-9 -]/g," ");
   for (const brand of KNOWN_BRANDS) {
-    if (brand.aliases.some((alias) => upper.includes(alias))) {
+    if (brand.aliases.some(alias => alias.endsWith("-") ? upper.includes(alias) :
+        (" "+brandText+" ").includes(" "+alias.trim()+" "))) {
       company = brand.name;
       qualityTier = "Company";
       break;
@@ -117,11 +138,12 @@ export function parseLabelText(
   }
 
   // Prefer named fields over bare numbers, dates, batch codes and EANs.
-  const printedBrand = upper.match(/\b(?:BRAND|COMPANY)(?: NAME)?[. :\-]+([A-Z][A-Z &]{1,26}?)(?=\s+(?:ART|SIZE|MODEL|COLO|MRP)|[^A-Z &]|$)/)?.[1];
+  const printedBrand = upper.match(/\b(?:BRAND|COMPANY)(?: NAME)?[. :\-]+([A-Z][A-Z &]{1,26}?)(?=\s+(?:ART|SIZE|MODEL|COL\b|MRP)|[^A-Z &]|$)/)?.[1];
   if (printedBrand) company = titleCase(printedBrand.trim());
 
+  if (!company && contextBrand) company = /^INDUS/i.test(contextBrand) ? "Indus" : "Walkaroo";
   if (!company && lines[0] && /^[a-z][a-z &-]{2,23}$/i.test(lines[0]) &&
-      !field.test(lines[0]) && !/FOOTWEAR|QTY|PAIR|SLIPPER|SHOE|SANDAL|TAX|PRODUCT|INDIA/i.test(lines[0]) &&
+      !field.test(lines[0]) && !/LADIES|GENTS|KIDS|CONTENT|COMMODITY|FOOTWEAR|QTY|PAIR|SLIPPER|SHOE|SANDAL|TAX|PRODUCT|INDIA/i.test(lines[0]) &&
       !KNOWN_COLOURS.includes(lines[0].toUpperCase())) company = titleCase(lines[0]);
 
   let article = "";
@@ -129,14 +151,24 @@ export function parseLabelText(
     /\bART(?:[I1]CLE)?[. :#-]*(?:N[O0]\.?|NUMBER|CODE|ID)?[. :#=\-]*\n? *([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
     /\b(?:STYLE|MODEL|ITEM|PRODUCT|DESIGN|SKU|CAT)\b[.\s:#-]*(?:N[O0]\.?|NUMBER|CODE|ID)?[. :#=\-]*\n?[ ]*([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
     /\bCODE[. :#=\-]+([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
-    /\b([A-Z]{2,5}-\d{2,6}[A-Z]?)\b/,
+    /^\s*(W[A-Z]{0,3}\d{3,7})\b/m,
+    /\b([A-Z]{2,9}-\d{2,6}[A-Z]?)\b/,
     /\b((?:PAR|WLK|BAT|CMP|SPX|FLT|VKC|RLX|LIB|ACT)\d{2,7}[A-Z]?)\b/,
   ];
   for (const pattern of articlePatterns) {
     const candidate = upper.match(pattern)?.[1];
-    if (!candidate || candidate.length > 20 || !/\d/.test(candidate) || /^\d{12,14}$/.test(candidate)) continue;
+    if (!candidate || candidate.length > 20 || /^(?:TYPE|DATE|LOT|BATCH|IS|BNO)-/.test(candidate) || !/\d/.test(candidate) || /^\d{12,14}$/.test(candidate)) continue;
     article = candidate;
     break;
+  }
+
+  if (!company && /^W(?:G|GR)?\d{3,7}$/.test(article) && /WALKAROO/i.test(original)) company = "Walkaroo";
+  // Horizontal tables may put data under column headings.
+  const table = upper.match(/\bMRP\s+ART(?:ICLE)?\s+COL(?:OU?R)?\s+(\d{2,5})(?:[/. -]+)?\s+([A-Z0-9-]+)\s+([A-Z]+)\b/);
+  if (table) article = table[2];
+  if (!article) {
+    const named = upper.match(/\bART(?:ICLE)?(?: NO)?[.:# -]+([A-Z]{3,18})(?=\s*(?:\n|$|COL\b|SIZE\b))/)?.[1];
+    if (named && !/^(?:SIZE|COLOUR|COLOR|COL|CODE|MRP|LADIES|FOOTWEAR)$/.test(named)) article = named;
   }
 
   let size = "";
@@ -152,12 +184,22 @@ export function parseLabelText(
     }
   }
 
+  if (!size && /\bSIZE\b/.test(upper)) {
+    // A large size in the first column often lands on the next OCR row.
+    const separate = upper.match(/\bSIZE[: .-]*ART[^\n]*? +([0O]?[1-9]|1[0-4]) +COL\b/) ||
+      upper.match(/(?:^|\n) *([0O]?[1-9]|1[0-4]) *(?=COL\b|MRP\b|GOODLAND\b|\n|$)/m) ||
+      upper.match(/\bSIZE *[:.-]* *\d{2}(?:\.\d)? *CM +([0O]?[1-9]|1[0-4])\b/) ||
+      upper.match(/\bSIZE *[:.-]* *MRP *[:.-]*\s+([0O]?[1-9]|1[0-4]) +\d{3,5}/);
+    if (separate) size = normalizeSize(separate[1].replace(/^O/,"0"));
+  }
+
   // Restrict the price to the printed MRP field. Never substitute a date,
   // discount, wholesale price or an unrelated currency amount.
   const priceTag = /\b(?:M[. ]*R[. ]*P|MAX(?:IMUM)?[. ]+RETAIL +PRICE)(?=\b|\d)/;
   const currency = /(?:\u20b9|\bRS\.?|\bINR)\s*/;
   function amount(value: string) {
-    const cleaned = value.replace(/^[ .:=\-]*(?:\([^)\n]{1,38}\))?[ .:=\-]*\n? */,"")
+    const cleaned = value.replace(/^[ .:=-]*(?:\u20b9|[?₹¥%*]|RS\.?|INR|[ZTRF](?= *\d{3}))/,"")
+      .replace(/^[ .:=\-]*(?:\([^)\n]{1,38}\))?[ .:=\-]*\n? */,"")
       .replace(/^(?:\u20b9|RS\.?|INR|[?])/,"").replace(/^[ .:=\-]*\n? */,"");
     const match = cleaned.match(/^(\d{1,2}, *\d{3}|\d(?: *\d){1,4})(?: *\. *([0-9O]{1,2}))?(?![A-Z0-9]| *[.,/] *\d| *%| *\d)/);
     if (!match) return;
@@ -166,13 +208,18 @@ export function parseLabelText(
   }
   const tagged = upper.split(priceTag);
   let mrp = tagged.length > 1 ? amount(tagged[1]) : undefined;
+  if (table) mrp = Number(table[1]);
+  if (size && tagged.length === 2 && /\bSIZE[ .:-]*MRP\b/.test(upper) && /^\s*[:.-]*\s*\d{1,2} +\d{3,5}/.test(tagged[1])) {
+    const pair = tagged[1].match(/(\d{1,2}) +(\d{3,5})(?:\.(\d{1,2}))?(?!\d| *\/\d)/);
+    if (pair && normalizeSize(pair[1])===size) mrp = Number(pair[2]+"."+(pair[3]||"00"));
+  }
   if (tagged.length === 1) {
     const prices = lines.map(l => l.toUpperCase()).filter(l => currency.test(l) &&
       !/\b(?:WSP|COST|NET|RATE|PURCHASE|DISCOUNT|OFF|SAVE|SELLING|OFFER|SALE|SP)\b/.test(l));
     if (prices.length === 1) mrp = amount(prices[0].slice(prices[0].search(currency)));
   }
   // 5. Detect Colour
-  const namedColour = upper.match(/\b(?:COLOU?R|CLR)[. :#=\-]*\n? *([A-Z]{3,14})\b/)?.[1];
+  const namedColour = table?.[3] || upper.match(/\b(?:COL(?:OU?R)?|CLR)[. :#=\-]*\n? *((?:(?:MOON|DARK|LIGHT|NAVY|SKY) )?[A-Z]{2,14}(?:\/[A-Z]{2,10})?)\b/)?.[1];
   let colour = namedColour && !/^(SIZE|MRP|ART|ARTICLE|PACKED|MODEL|PRICE)$/.test(namedColour)
     ? COLOUR_MAP[namedColour] || titleCase(namedColour) : "";
   for (const col of KNOWN_COLOURS) {
@@ -183,6 +230,7 @@ export function parseLabelText(
     }
   }
 
+  if (!namedColour && /\bTAN\/CRM\b/.test(upper)) colour = "Tan/CRM";
   const hits = [company, article, size, mrp].filter(Boolean).length;
   const confidence: ScannedLabel["confidence"] =
     article && size && mrp ? "high" : hits >= 2 ? "medium" : "low";
@@ -322,7 +370,7 @@ export async function preprocessImageForOcr(
     };
   }
 
-  const scale = Math.min(2, Math.max(1150, Math.min(2048, Math.max(width,height))) / Math.max(width,height));
+  const scale = Math.min(4, Math.max(1150, Math.min(2048, Math.max(width,height))) / Math.max(width,height));
   const targetW = Math.max(1, Math.round(width * scale));
   const targetH = Math.max(1, Math.round(height * scale));
 

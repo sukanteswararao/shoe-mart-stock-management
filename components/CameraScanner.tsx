@@ -10,6 +10,7 @@ import {
   ScanLine,
   SwitchCamera,
 } from "lucide-react";
+import { canvasOf, captureSticker, framedCanvas } from "@/lib/stickerImage";
 import { createNativeBarcodeDetector } from "@/lib/scanner";
 
 type CameraScannerProps = {
@@ -22,7 +23,7 @@ type CameraScannerProps = {
   overlaySecondary?: string;
   actionLabel: string;
   hintText: string;
-  onBarcodeDetected: (code: string, video: HTMLVideoElement) => void;
+  onBarcodeDetected: (code: string, video: HTMLVideoElement, zoom: number) => void;
   onCaptureFrame: (blob: Blob) => void;
   onError?: (msg: string) => void;
 };
@@ -43,11 +44,12 @@ export function CameraScanner({
 }: CameraScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const zxingControlsRef = useRef<{ stop: () => void } | null>(null);
   const nativeTimerRef = useRef<number | null>(null);
   const lastCodeRef = useRef("");
   const onBarcodeRef = useRef(onBarcodeDetected);
 
+  const [zoom,setZoom]=useState(1);
+  const zoomRef=useRef(1);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string>("");
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
@@ -68,21 +70,13 @@ export function CameraScanner({
     const code = raw.trim();
     if (!code || paused.current || lastCodeRef.current === code) return;
     lastCodeRef.current = code;
-    if (videoRef.current) onBarcodeRef.current(code, videoRef.current);
+    if (videoRef.current) onBarcodeRef.current(code, videoRef.current, zoomRef.current);
   }, []);
 
   const stopTracks = useCallback(() => {
     if (nativeTimerRef.current !== null) {
       window.clearInterval(nativeTimerRef.current);
       nativeTimerRef.current = null;
-    }
-    if (zxingControlsRef.current) {
-      try {
-        zxingControlsRef.current.stop();
-      } catch {
-        // ignore stop errors
-      }
-      zxingControlsRef.current = null;
     }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
@@ -104,6 +98,7 @@ export function CameraScanner({
     async function start() {
       setCameraError("");
       setCameraReady(false);
+      setTorchOn(false);
 
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         const msg = "Camera requires HTTPS on mobile browsers. Use Upload sticker below instead.";
@@ -134,6 +129,10 @@ export function CameraScanner({
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const caps = (videoTrack?.getCapabilities?.() || {}) as any;
         setTorchSupported(Boolean(caps?.torch));
+        if (caps.focusMode?.includes("continuous")) {
+          await videoTrack.applyConstraints({advanced:[{focusMode:"continuous"} as MediaTrackConstraintSet]}).catch(()=>{});
+        }
+        if (cancelled) return;
 
         const videoEl = videoRef.current;
         if (!videoEl) return;
@@ -146,43 +145,27 @@ export function CameraScanner({
         if (cancelled) return;
         setCameraReady(true);
 
-        // Engine 1: Native BarcodeDetector (super fast on Vivo V29 Chrome Android)
-        const nativeDetector = createNativeBarcodeDetector();
-        if (nativeDetector) {
-          setEngineLabel("Fast Scan");
-          let scanning = false;
-          nativeTimerRef.current = window.setInterval(async () => {
-            if (cancelled || scanning || !videoEl || videoEl.readyState < 2) return;
-            scanning = true;
-            try {
-              const found = await nativeDetector.detect(videoEl);
-              if (!cancelled && found.length > 0 && found[0].rawValue) {
-                handleDecoded(found[0].rawValue);
-              }
-            } catch {
-              // ignore single-frame errors
-            } finally {
-              scanning = false;
-            }
-          }, 260);
-          return;
-        }
-
-        // Engine 2: @zxing/browser fallback (works smoothly on iPhone iOS Safari!)
+        // During receiving read only the framed sticker, including any barcode.
+        // A barcode in the background must not trigger an early capture.
+        if (mode==="in") { setEngineLabel("Sticker"); return; }
+        const detector = createNativeBarcodeDetector();
+        const reader = detector ? null : new (await import("@zxing/browser")).BrowserMultiFormatReader();
+        if(cancelled) return;
         setEngineLabel("Barcode scan");
-        const { BrowserMultiFormatReader } = await import("@zxing/browser");
-        if (cancelled) return;
-        const reader = new BrowserMultiFormatReader();
-        const controls = await reader.decodeFromVideoElement(videoEl, (result) => {
-          if (cancelled || !result) return;
-          const text = result.getText();
-          if (text) handleDecoded(text);
-        });
-        if (cancelled) {
-          controls.stop();
-        } else {
-          zxingControlsRef.current = controls;
-        }
+        const frame=canvasOf(1,1);
+        let scanning=false;
+        nativeTimerRef.current=window.setInterval(async ()=>{
+          if(cancelled || scanning || paused.current || videoEl.readyState<2) return;
+          scanning=true;
+          try {
+            const level=zoomRef.current;
+            framedCanvas(videoEl,level,frame);
+            const code=detector ? (await detector.detect(frame))[0]?.rawValue : reader?.decodeFromCanvas(frame).getText();
+            if(code && !cancelled && level===zoomRef.current) handleDecoded(code);
+          } catch {
+            // No barcode in this frame. Manual sticker capture stays available.
+          } finally {scanning=false;}
+        },detector ? 260 : 520);
       } catch (err) {
         if (cancelled) return;
         stopTracks();
@@ -201,7 +184,7 @@ export function CameraScanner({
       cancelled = true;
       stopTracks();
     };
-  }, [active, facingMode, handleDecoded, onError, stopTracks]);
+  }, [active, mode, facingMode, handleDecoded, onError, stopTracks]);
 
   async function toggleTorch() {
     const track = streamRef.current?.getVideoTracks()[0];
@@ -216,24 +199,10 @@ export function CameraScanner({
     }
   }
 
-  function captureSnapshot() {
-    const videoEl = videoRef.current;
-    if (!videoEl || videoEl.readyState < 2) return;
-
-    const canvas = document.createElement("canvas");
-    canvas.width = videoEl.videoWidth || 1280;
-    canvas.height = videoEl.videoHeight || 720;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-
-    canvas.toBlob(
-      (blob) => {
-        if (blob) onCaptureFrame(blob);
-      },
-      "image/jpeg",
-      0.92
-    );
+  async function captureSnapshot() {
+    if (!videoRef.current || busy || !cameraReady) return;
+    try { onCaptureFrame(await captureSticker(videoRef.current,zoom)); }
+    catch {setCameraError("Wait for a clear frame and try again.");}
   }
 
   const accentBorder = mode === "in" ? "border-[#2855e4]" : "border-[#242e49]";
@@ -248,9 +217,10 @@ export function CameraScanner({
 
   return (
     <div className="ledger-card overflow-hidden rounded-xl">
-      <div className="relative aspect-[4/3] w-full bg-[#1C1B19] sm:aspect-[16/9]">
+      <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#1C1B19]">
         <video
           ref={videoRef}
+          style={{transform:"scale("+zoom+")"}}
           playsInline
           muted
           autoPlay
@@ -283,7 +253,7 @@ export function CameraScanner({
 
         {/* Corner bracket overlay */}
         {active && cameraReady && (
-          <div className="beam pointer-events-none absolute inset-4 sm:inset-6">
+          <div className="beam pointer-events-none absolute inset-[3%]">
             <div className={`absolute top-0 left-0 h-7 w-7 border-t-[3px] border-l-[3px] rounded-tl-md ${accentBorder}`} />
             <div className={`absolute top-0 right-0 h-7 w-7 border-t-[3px] border-r-[3px] rounded-tr-md ${accentBorder}`} />
             <div className={`absolute bottom-0 left-0 h-7 w-7 border-b-[3px] border-l-[3px] rounded-bl-md ${accentBorder}`} />
@@ -350,13 +320,17 @@ export function CameraScanner({
       </div>
 
       {/* Scanner Footer Bar */}
-      <div className="flex items-center justify-between gap-3 border-t border-[#E5E2DC] bg-white px-3.5 py-2.5">
-        <p className="truncate text-xs font-medium text-[#6B6860]">{hintText}</p>
+      <div className="flex items-center justify-between gap-1 flex-wrap border-t border-[#E5E2DC] bg-white px-2 py-2.5">
+        <div className="zoom-row" aria-label={hintText}>
+          {[1,1.5,2].map(n=><button type="button" key={n} aria-pressed={zoom===n} disabled={busy} onClick={()=>{
+            zoomRef.current=n;setZoom(n);
+          }}>{n}×</button>)}
+        </div>
         <button
           type="button"
           onClick={captureSnapshot}
           disabled={!active || !cameraReady || busy}
-          className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors disabled:opacity-50 ${accentBtn}`}
+          className={`inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold transition-colors disabled:opacity-50 ${accentBtn}`}
         >
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ScanLine className="h-3.5 w-3.5" />}
           {actionLabel}

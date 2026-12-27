@@ -1,5 +1,6 @@
 "use client";
 
+import { checkGrid } from "./gridOcr";
 import { normalizeSize } from "./inventory";
 import { combineReadings, parseBarcodePayload, parseLabelText, preprocessImageForOcr } from "./labelParser";
 import { ItemType, QualityTier, ScannedLabel } from "./types";
@@ -134,16 +135,19 @@ export async function runOnDeviceOcr(
   try {
     const worker = await Promise.race([pending, failed]);
     const readings: ScannedLabel[] = [];
+    const texts: string[] = [];
     for (const layout of [PSM.AUTO, PSM.SPARSE_TEXT, PSM.SINGLE_BLOCK]) {
       onProgress?.(readings.length * 33);
       await Promise.race([worker.setParameters({ tessedit_pageseg_mode: layout, user_defined_dpi: "300" }), failed]);
       const result = await Promise.race([worker.recognize(canvas, { rotateAuto: layout === PSM.AUTO }), failed]);
+      texts.push(result.data.text);
       readings.push(parseLabelText(result.data.text, defaults));
       if (readings.length === 2 && readings[0].article && readings[0].size && readings[0].mrp &&
           readings[0].article === readings[1].article && readings[0].size === readings[1].size &&
           readings[0].mrp === readings[1].mrp) break;
     }
-    return combineReadings(readings);
+    const result = combineReadings(readings);
+    return await Promise.race([checkGrid(canvas,worker,PSM,result,texts.join("\n")),failed]).catch(()=>result);
   } finally {
     clearTimeout(timer);
     void pending.then(worker => worker.terminate()).catch(() => {});

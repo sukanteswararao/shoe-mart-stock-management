@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Camera, Check, Trash2, X } from "lucide-react";
+import { ChooseSticker, isolateSticker, Region } from "@/lib/stickerImage";
+import { StickerPicker } from "./StickerPicker";
 import { compressPhoto } from "@/lib/photo";
 import { FOOTWEAR_CATEGORIES, Product } from "@/lib/types";
 import { formatINR, getAvailableForSize, getProductDisplayName, normalizeBarcode, productSizes, isSize } from "@/lib/inventory";
@@ -24,6 +26,7 @@ export function ProductEditor({ initial, busy, close, onSave, onDelete, scan }: 
   const sizes = productSizes(initial);
   if (scan?.size && !sizes.includes(scan.size)) sizes.push(scan.size);
   const [product, setProduct] = useState(initial);
+  const [picker,setPicker]=useState<{file:Blob;regions:Region[]}>();
   const [photo, setPhoto] = useState(scan?.photo);
   const [url, setUrl] = useState("");
   const [code, setCode] = useState(scan?.code || "");
@@ -39,7 +42,7 @@ export function ProductEditor({ initial, busy, close, onSave, onDelete, scan }: 
   const [stickerUrl, setStickerUrl] = useState("");
   const touched = useRef(new Set<string>());
   const sale = scan?.mode === "out";
-  const missing = [!product.company && "company", !product.article && "article", !size && "size", !product.mrp && "MRP"].filter(Boolean);
+  const missing = [!product.company && "company", !product.article && "article", !product.colour && "colour", !size && "size", !product.mrp && "MRP"].filter(Boolean);
 
   useEffect(() => {
     const el = dialog.current!;
@@ -69,8 +72,19 @@ export function ProductEditor({ initial, busy, close, onSave, onDelete, scan }: 
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    if(!scan) return setPhoto(file);
+    if (reading) return;
+    setReading("Finding sticker…");
+    try { await readPhoto(await isolateSticker(file)); }
+    catch(error) {
+      if(error instanceof ChooseSticker) setPicker({file,regions:error.regions});
+      else setIssue("Try a clearer sticker photo.");
+    } finally {setReading("");}
+  }
+
+  async function readPhoto(file:Blob) {
+    if (!scan) return;
     setPhoto(file);
-    if (!scan || reading) return;
     setSticker(file);
     setReading("Reading sticker...");
     setError("");
@@ -150,6 +164,7 @@ export function ProductEditor({ initial, busy, close, onSave, onDelete, scan }: 
   return <Surface className={inline ? "editor inline-review" : "editor"} ref={dialog} aria-label="Article details" onCancel={e => {
     e.preventDefault(); if (!busy) close();
   }}>
+    {picker && <StickerPicker {...picker} cancel={()=>setPicker(undefined)} accept={file=>{setPicker(undefined);void readPhoto(file);}}/>}
     <form onSubmit={submit}>
       <div className="editor-head">
         <h2>{!scan ? "Edit article" : scan.sample ? "Sample sticker" : sale ? "Choose pairs to sell" : "Review sticker"}</h2>
@@ -187,6 +202,7 @@ export function ProductEditor({ initial, busy, close, onSave, onDelete, scan }: 
           </label>
           <label className="link">Gallery<input className="sr-only" type="file" accept="image/*"
             disabled={!!reading} onChange={choosePhoto}/></label>
+          {sticker && inline && <button type="button" className="link" disabled={!!reading} onClick={()=>setPicker({file:sticker,regions:[]})}>Crop</button>}
           {photo && inline && <label className="toggle"><input type="checkbox" checked={storePhoto} onChange={e=>setStorePhoto(e.target.checked)}/> Save photo</label>}
           {photo && !inline && <button type="button" aria-label="Discard photo" className="icon" disabled={!!reading} onClick={() => setPhoto(undefined)}><X size={15}/></button>}
         </div>}

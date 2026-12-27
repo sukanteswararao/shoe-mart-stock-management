@@ -104,6 +104,71 @@ test("Uncertain readings require review and majority agreement restores missed d
   assert.equal(combineReadings([bad, good, good]).mrp,229);
   assert.equal(combineReadings([bad, good, good]).size,"5");
 });
+test("Framing follows the camera preview at each zoom",()=>{
+  const {captureArea}=load("stickerImage");
+  for(const [width,height] of [[1920,1080],[1080,1920]]) {
+    const base=captureArea(width,height,400,300);
+    for(const zoom of [1,1.5,2]) {
+      const r=captureArea(width,height,400,300,zoom);
+      assert.equal(r.x*2+r.w,width);
+      assert.equal(r.y*2+r.h,height);
+      assert.ok(Math.abs(r.w*zoom-base.w)<.01);
+      assert.ok(Math.abs(r.w/r.h-4/3)<.001);
+    }
+  }
+});
+
+test("Find separate printed labels and skip blank paper",()=>{
+  const {stickerRegions}=load("stickerImage");
+  const width=480,height=250,data=new Uint8ClampedArray(width*height*4);
+  for(const left of [20,170,320]) for(let y=40;y<180;y++) for(let x=0;x<110;x++) {
+    const i=(width*y+left+x)*4;
+    const ink=left!==320 && y%16<9 && x%14<6;
+    data.fill(ink?0:230,i,i+3);
+  }
+  const labels=stickerRegions({width,height,data});
+  assert.equal(labels.length,2);
+  assert.ok(labels[0].x+labels[0].w<labels[1].x);
+});
+
+test("A split digit in a printed price survives a white crease",()=>{
+  const {digitMask,priceRow}=load("gridOcr");
+  const w=400,h=600,data=new Uint8ClampedArray(w*h*4).fill(255);
+  const rect=(x,y,a,b)=>{for(let k=y;k<y+b;k++) data.fill(0,(k*w+x)*4,(k*w+x+a)*4);};
+  for(const y of [31,121,211,301]) rect(24,y,350,3);
+  assert.ok(priceRow(data,w,h));
+  for(const x of [240,273,306]) {
+    rect(x,240,20,24);
+    rect(x,269,20,22);
+  }
+  const digits=digitMask(data,w,h,[.56,.39,.93,.5],true);
+  assert.equal(digits.count,3);
+  assert.equal(digits.ink.reduce((s,n)=>s+n,0),51*20*3);
+});
+
+test("Handle split articles, adjacent prices, and certification codes",()=>{
+  const item=parseLabelText("Indus\nSIZE ART: 3361 2 IS 6721 8 COL: CHR\n25.9 CM MRP: Rs 329.00");
+  assert.deepEqual([item.article,item.size,item.mrp],["33612","8",329]);
+  assert.equal(parseLabelText("SIZE:- MRP:-\n2 229/-").mrp,229);
+  assert.equal(parseLabelText("SIZE 2 MRP Rs 2 299").mrp,2299);
+  assert.equal(parseLabelText("ART: 3361 2\n\nIS 6721").article,"33612");
+  assert.equal(parseLabelText("TYPE-02\nIS 6721").article,undefined);
+});
+
+test("Split footwear sticker columns preserve codes and exclude manufacturer details", () => {
+  for (const [text,expected] of [
+    ["SIZE LADIES ART:33612 FOOTWEAR\n8 COL: CHR TYPE-02\n25.9 CM MRP: ₹ 329 .00\nNet Qty 1Pair Date of Mfg 06/12/2024\nMarketed by INDUS FOOTPRINT LTD.\nManufactured by A-ONE FOOTWEARS", ["Indus","33612","CHR","8",329]],
+    ["INDUS\nSIZE ART:6920\n7 COL: BR\n25.1 CM MRP ₹239.00\nMFG 05/11/2024",["Indus","6920","BR","7",239]],
+    ["ART NO:- METRO-69\nCOLOUR:- TAN\nSIZE:- 2 MRP:- 229/-\nNUMBER OF COMMODITY:2N\nMANUFACTURED ON: 07/2024\nSAI INTERNATIONAL", [undefined,"METRO-69","Tan","2",229]],
+    ["WG5060 BLACK\nSIZE 10 MRP ₹289.00\n27cm\nMANUFACTURED BY WALKAROO INTERNATIONAL PVT LTD",["Walkaroo","WG5060","Black","10",289]],
+    ["WGR53248 TAN/CRM\nSIZE 06 MRP ₹299.00\nWALKAROO",["Walkaroo","WGR53248","Tan/CRM","6",299]],
+    ["GOODLAND\nMRP ART COLOUR\n299/- LEMON PEACH\nSIZE CONTENT ONE PAIR FOOTWEAR\n8 GOODLAND",["Goodland","LEMON","Peach","8",299]],
+    ["Gel-lite\nART : SALONI-6\nCOL : CHERRY SIZE 7\nMRP:349",["Gel-lite","SALONI-6","Cherry","7",349]],
+  ]) {
+    const p=parseLabelText(text);
+    assert.deepEqual([p.company,p.article,p.colour,p.size,p.mrp],expected,text);
+  }
+});
 test("Reject invalid sizes, fractions and negative movements", () => {
   for (const [size,qty] of [["0",1],["8",0],["7",-1],["9",0.5]])
     assert.throws(() => preview([], [line(product,size,"",qty)],"in"));

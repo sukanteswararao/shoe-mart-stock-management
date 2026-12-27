@@ -8,21 +8,14 @@ import { extractProductFromImage } from "@/lib/scanner";
 import { identity, Line, matchScan, Mode, newProduct, preview, searchProduct } from "@/lib/stock";
 import { Product, ScannedLabel } from "@/lib/types";
 import { Checkout } from "./Checkout";
+import { captureSticker, ChooseSticker, isolateSticker, Region } from "@/lib/stickerImage";
+import { StickerPicker } from "./StickerPicker";
 import { CameraScanner } from "./CameraScanner";
 import { ProductEditor } from "./ProductEditor";
 import { Thumbnail } from "./Sneaker";
 import "./sticker.css";
 
 type Draft = { product: Product; code: string; size: string; known: boolean; rawText?: string; issue?: string; sticker?: Blob; sample?: boolean; photo?: Blob };
-
-function snapshot(video: HTMLVideoElement) {
-  const canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
-  canvas.getContext("2d")?.drawImage(video, 0, 0);
-  return new Promise<Blob | undefined>(resolve =>
-    canvas.toBlob(blob => resolve(blob || undefined), "image/jpeg", 0.88));
-}
 
 export function Counter({ mode, products, lines, setLines, blocked, saving, confirm, onSales }: {
   mode: Mode;
@@ -35,6 +28,7 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
   onSales: () => void;
 }) {
   const sale = mode === "out";
+  const [picker,setPicker]=useState<{file:Blob;regions:Region[]}>();
   const [saved,setSaved] = useState<Line[]>([]);
   const [checkout,setCheckout] = useState(false);
   const [loose,setLoose] = useState(false);
@@ -51,7 +45,7 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
   const lock = useRef(false);
   useEffect(() => () => { scanId.current++; }, []);
 
-  const busy = checkout || blocked || !!status || !!draft;
+  const busy = !!picker || checkout || blocked || !!status || !!draft;
   const pairs = lines.reduce((n,l) => n + l.quantity, 0);
   const amount = lines.reduce((n,l) => n + l.quantity * (l.price ?? l.product.sellingPrice), 0);
   let catalog = products;
@@ -96,8 +90,8 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
     setDraft({ product: product || newProduct(label), code, size, known: !!product, rawText: label?.rawText, sample, issue, sticker: photo, photo: sale || product || sample ? undefined : photo });
   }
 
-  async function scan(raw = "", file?: Blob, video?: HTMLVideoElement, sample = false) {
-    if (lock.current || controlsDisabled) return;
+  async function scan(raw = "", file?: Blob, video?: HTMLVideoElement, sample = false, cropped = false, zoom=1) {
+    if (lock.current || blocked || conflict || draft || checkout || (picker && !cropped)) return;
     lock.current = true;
     const token = ++scanId.current;
     setWarning("");
@@ -118,11 +112,23 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
       }
       if (video && (!product || !sale || !size)) {
         setStatus("Capturing box…");
-        file = await snapshot(video);
+        file = await captureSticker(video,zoom);
       }
       if (token !== scanId.current) return;
       if (file) {
-        setStatus("Reading label…");
+        if (!cropped && !sample) {
+          setStatus("Finding the sticker…");
+          try { file = await isolateSticker(file); }
+          catch (error) {
+            if(token===scanId.current && error instanceof ChooseSticker) {
+              setPicker({file,regions:error.regions});
+              return;
+            }
+            throw error;
+          }
+          if(token!==scanId.current) return;
+        }
+        setStatus("Reading label.");
         try {
           label = await extractProductFromImage(file, { itemType: "Box", qualityTier: "Company" },
             msg => { if (token === scanId.current) setStatus(msg); }, raw);
@@ -191,10 +197,10 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
         {camera ? <>
           <CameraScanner mode={mode} active busy={controlsDisabled} rearm={rearm}
             actionLabel="Read sticker" hintText="Fit the whole sticker" overlayPrimary={newest ? newest.product.article + " · Size " + newest.size : ""}
-            statusText={status} onBarcodeDetected={(code, video) => scan(code, undefined, video)}
+            statusText={status} onBarcodeDetected={(code, video, zoom) => scan(code, undefined, video, false, false, zoom)}
             onCaptureFrame={file => scan("",file)}/>
           <div className="between">
-            <button className="link" disabled={busy} onClick={() => setRearm(n => n+1)}>Scan same code again</button>
+            {sale ? <button className="link" disabled={busy} onClick={() => setRearm(n => n+1)}>Scan same code again</button> : <span className="subline">Fit one full sticker in the frame</span>}
             <button className="btn" onClick={() => setCamera(false)}>Stop camera</button>
           </div>
         </> : !draft && <button className="scan-start" disabled={controlsDisabled} onClick={() => setCamera(true)}>
@@ -306,6 +312,10 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
         }}><Check size={19}/>{saving ? "Saving…" : (sale ? "Review sale · " + pairs + " · " + formatINR(amount) : "Confirm Stock In · " + pairs + (pairs === 1 ? " pair" : " pairs"))}</button>}
       </section>
     </div>
+    {picker && <StickerPicker {...picker} cancel={()=>setPicker(undefined)} accept={file=>{
+      setPicker(undefined);
+      void scan("",file,undefined,false,true);
+    }}/>}
     {checkout && <Checkout lines={lines} saving={saving} confirm={confirm} close={()=>setCheckout(false)}/>}
     {sale && draft && <ProductEditor initial={draft.product} busy={saving} close={() => setDraft(undefined)} scan={{...draft,mode}}
       onSave={async (product, photo, sizes, code) => {
