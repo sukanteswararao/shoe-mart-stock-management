@@ -1,6 +1,7 @@
 "use client";
 
-import { parseBarcodePayload, parseLabelText, preprocessImageForOcr } from "./labelParser";
+import { normalizeSize } from "./inventory";
+import { combineReadings, parseBarcodePayload, parseLabelText, preprocessImageForOcr } from "./labelParser";
 import { ItemType, QualityTier, ScannedLabel } from "./types";
 
 const BARCODE_FORMATS = [
@@ -56,7 +57,8 @@ export async function decodeBarcodeFromFile(file: File | Blob): Promise<string |
   // 2. Fallback to @zxing/browser (reliable on iOS Safari)
   try {
     const { BrowserMultiFormatReader } = await import("@zxing/browser");
-    const reader = new BrowserMultiFormatReader();
+    const { DecodeHintType } = await import("@zxing/library");
+    const reader = new BrowserMultiFormatReader(new Map([[DecodeHintType.TRY_HARDER, true]]));
     const url = URL.createObjectURL(file);
     try {
       const result = await reader.decodeFromImageUrl(url);
@@ -86,6 +88,7 @@ async function tryAiLabelScan(file: Blob): Promise<ScannedLabel | null> {
 
     const res = await fetch("/api/scan-label", {
       method: "POST",
+      signal: AbortSignal.timeout(10000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         imageBase64,
@@ -101,14 +104,11 @@ async function tryAiLabelScan(file: Blob): Promise<ScannedLabel | null> {
     return {
       company: p.company || undefined,
       brand: p.company || undefined,
-      model: p.model || undefined,
       article: p.article || undefined,
-      size: p.size ? String(p.size) : undefined,
+      size: normalizeSize(String(p.size || "")),
       mrp: p.mrp ? Number(p.mrp) : undefined,
-      purchasePrice: p.purchasePrice ? Number(p.purchasePrice) : undefined,
-      sellingPrice: p.mrp ? Number(p.mrp) : p.purchasePrice ? Number(p.purchasePrice) : undefined,
+      sellingPrice: p.mrp ? Number(p.mrp) : undefined,
       colour: p.colour || undefined,
-      category: p.category || "Slippers",
       source: "ai",
       confidence: p.article ? "high" : "medium",
     };
@@ -126,85 +126,58 @@ export async function runOnDeviceOcr(
   onProgress?: (pct: number) => void
 ): Promise<ScannedLabel> {
   const canvas = await preprocessImageForOcr(source);
-  const { createWorker } = await import("tesseract.js");
-  const worker = await createWorker("eng", undefined, {
-    logger: (m) => {
-      if (m.status === "recognizing text" && typeof m.progress === "number") {
-        onProgress?.(Math.round(m.progress * 100));
-      }
-    },
-  });
-
+  const { createWorker, PSM } = await import("tesseract.js");
+  let rejectScan!: (reason: unknown) => void;
+  const failed = new Promise<never>((_, reject) => { rejectScan = reject; });
+  const timer = setTimeout(() => rejectScan(Error("Sticker scan timed out.")), 45000);
+  const pending = createWorker("eng", undefined, { errorHandler: rejectScan });
   try {
-    const { data } = await worker.recognize(canvas);
-    return parseLabelText(data.text || "", defaults);
+    const worker = await Promise.race([pending, failed]);
+    const readings: ScannedLabel[] = [];
+    for (const layout of [PSM.AUTO, PSM.SPARSE_TEXT, PSM.SINGLE_BLOCK]) {
+      onProgress?.(readings.length * 33);
+      await Promise.race([worker.setParameters({ tessedit_pageseg_mode: layout, user_defined_dpi: "300" }), failed]);
+      const result = await Promise.race([worker.recognize(canvas, { rotateAuto: layout === PSM.AUTO }), failed]);
+      readings.push(parseLabelText(result.data.text, defaults));
+      if (readings.length === 2 && readings[0].article && readings[0].size && readings[0].mrp &&
+          readings[0].article === readings[1].article && readings[0].size === readings[1].size &&
+          readings[0].mrp === readings[1].mrp) break;
+    }
+    return combineReadings(readings);
   } finally {
-    await worker.terminate();
+    clearTimeout(timer);
+    void pending.then(worker => worker.terminate()).catch(() => {});
   }
 }
 
-/**
- * Full extraction pipeline for an uploaded sticker photo or captured camera frame:
- * 1) Try Barcode decode (fast & exact)
- * 2) Try optional Vision AI endpoint (if configured with GEMINI_API_KEY)
- * 3) Run on-device Tesseract OCR on high-contrast preprocessed frame
- * Merges barcode + OCR results so you get the best of both worlds!
- */
+/** Read the printed fields, even when the sticker also has an ordinary barcode. */
 export async function extractProductFromImage(
   file: File | Blob,
   defaults: { itemType: ItemType; qualityTier: QualityTier },
   onStatus?: (msg: string) => void,
   detectedCode?: string
 ): Promise<ScannedLabel> {
-  onStatus?.("Checking barcode...");
-  const barcode = detectedCode || await decodeBarcodeFromFile(file);
-  const barcodeParsed = barcode
-    ? parseBarcodePayload(barcode, defaults)
-    : null;
-
-  // If barcode was a rich QR JSON / pipe payload with article + size, return immediately!
-  if (barcodeParsed?.article && barcodeParsed?.size && barcodeParsed.confidence === "high") {
-    return barcodeParsed;
-  }
-
-  // Try optional Vision AI if available
-  onStatus?.("Reading box label...");
-  const aiParsed = await tryAiLabelScan(file);
-  if (aiParsed) {
-    return {
-      ...aiParsed,
-      barcode: barcode || undefined,
-      itemType: defaults.itemType,
-      qualityTier: aiParsed.company ? "Company" : defaults.qualityTier,
-    };
-  }
-
-  // Fallback to on-device Tesseract OCR
-  const ocrParsed = await runOnDeviceOcr(
-    file,
-    {
-      itemType: defaults.itemType,
-      qualityTier: defaults.qualityTier,
-      barcode: barcode || undefined,
-    },
-    (pct) => onStatus?.(`Reading label text (${pct}%)...`)
-  ).catch(error => {
-    if (barcodeParsed) return barcodeParsed;
-    throw error;
-  });
-
-  // Merge barcode + OCR cleanly
+  onStatus?.("Reading sticker...");
+  const barcodePromise = detectedCode || decodeBarcodeFromFile(file);
+  const printed = await runOnDeviceOcr(file, defaults, pct =>
+    onStatus?.(pct ? "Checking size and MRP..." : "Reading sticker text...")
+  ).catch(() => null);
+  const barcode = await barcodePromise;
+  const encoded = barcode ? parseBarcodePayload(barcode, defaults) : undefined;
+  const qr = encoded?.confidence === "high" ? encoded : undefined;
+  const ai = printed?.article && printed.size && printed.mrp && printed.company && printed.colour
+    ? null : await tryAiLabelScan(file);
+  if (!printed && !ai && !encoded) throw Error("Sticker reader unavailable. Check your connection and try again.");
+  const company = qr?.company || printed?.company || ai?.company;
+  const article = qr?.article || printed?.article || ai?.article;
+  const size = qr?.size || printed?.size || ai?.size;
+  const mrp = qr?.mrp || printed?.mrp || ai?.mrp;
   return {
-    ...ocrParsed,
-    barcode: barcode || ocrParsed.barcode,
-    article: ocrParsed.article || barcodeParsed?.article,
-    size: ocrParsed.size || barcodeParsed?.size,
-    mrp: ocrParsed.mrp || barcodeParsed?.mrp,
-    sellingPrice: ocrParsed.sellingPrice || barcodeParsed?.sellingPrice || ocrParsed.mrp,
-    source: barcode && !ocrParsed.article ? "barcode" : "ocr",
-    confidence:
-      ocrParsed.confidence === "high" || (barcode && ocrParsed.article)
-        ? "high"
-        : ocrParsed.confidence,
+    ...defaults, ...printed, barcode: barcode || undefined,
+    company, brand: qr?.brand || company, article, size, mrp,
+    sellingPrice: qr?.sellingPrice || mrp,
+    colour: qr?.colour || printed?.colour || ai?.colour,
+    source: qr ? "barcode" : printed ? "ocr" : ai ? "ai" : "barcode",
+    confidence: article && size && mrp ? "high" : "low",
   };
 }

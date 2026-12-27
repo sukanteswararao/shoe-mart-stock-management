@@ -36,12 +36,12 @@ export function WhatsAppReportSheet({
   sales,
 }: WhatsAppReportSheetProps) {
   const [timeframe, setTimeframe] = useState<ReportTimeframe>("Today");
-  const [includeStock, setIncludeStock] = useState(false);
+  const [includeStock, setIncludeStock] = useState(true);
   const [includeSold, setIncludeSold] = useState(true);
   const [includePhotos, setIncludePhotos] = useState(false);
   const [customStartDate, setCustomStartDate] = useState("");
   const [customEndDate, setCustomEndDate] = useState("");
-  const [phone, setPhone] = useState("");
+  const [phone, setPhone] = useState(process.env.NEXT_PUBLIC_REPORT_PHONE || "");
   const [phoneLoaded, setPhoneLoaded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [sending, setSending] = useState(false);
@@ -208,7 +208,7 @@ export function WhatsAppReportSheet({
                       : "text-[#3F506E] hover:text-[#141E36]"
                   }`}
                 >
-                  {tf === "Weekly" ? "7 days" : tf === "Monthly" ? "30 days" : tf === "On-Demand" ? "Custom" : tf}
+                  {tf === "Weekly" ? "Weekly" : tf === "Monthly" ? "Monthly" : tf === "On-Demand" ? "Custom" : tf}
                 </button>
               ))}
             </div>
@@ -334,7 +334,7 @@ export function WhatsAppReportSheet({
                   className="inline-flex items-center gap-1 rounded-md border border-[#DFE5EE] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3F506E] hover:bg-[#F5F7FB]"
                 >
                   {copied ? <Check className="h-3 w-3 text-[#2855DF]" /> : <Copy className="h-3 w-3" />}
-                  {copied ? "Copied" : "Copy"}
+                  {copied ? "Copied" : "Copy Report"}
                 </button>
                 <button
                   type="button"
@@ -406,7 +406,7 @@ export function WhatsAppReportSheet({
               ? "Preparing WhatsApp Share..."
               : includePhotos && photoProducts.length > 0
               ? "Send Text + Photos to WhatsApp"
-              : "Open WhatsApp with report"}
+              : "Send to WhatsApp"}
           </button>
         </div>
       </div>

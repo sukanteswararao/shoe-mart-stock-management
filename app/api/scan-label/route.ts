@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
  * If GEMINI_API_KEY is configured in the environment, it uses Gemini Flash vision
  * to read messy/handwritten shoe box stickers & loose-item cover labels with high accuracy.
  * Otherwise, it returns { available: false } cleanly and the client uses on-device
- * Tesseract OCR + barcode decoding with zero errors.
+ * Tesseract OCR + barcode decoding when available.
  */
 export async function POST(req: NextRequest) {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -25,18 +25,18 @@ export async function POST(req: NextRequest) {
     const prompt = `Extract footwear box or loose cover label fields from this photo. Return ONLY valid JSON with keys:
 {
   "company": string | null,
-  "model": string | null,
   "article": string | null,
   "size": string | null,
   "mrp": number | null,
-  "purchasePrice": number | null,
-  "colour": string | null,
-  "category": "Slippers" | "Sandals" | "Shoes" | "Loafers" | "Clogs" | "Kids Footwear" | "Other"
+  "colour": string | null
 }
 Rules:
+- Ignore addresses, manufacturing location, factory details and manufacturer metadata. Use the displayed brand for company. Read model number as article only when no article number is printed.
 - Read Indian footwear labels (Paragon, Bata, Campus, Walkaroo, Relaxo, VKC, etc.).
 - Extract size without prefix like "7", "8", "10", "K8", "M3".
-- Extract MRP or Rate as a plain number.`;
+- Only use the printed MRP for mrp. Never substitute wholesale rate, discount, date, quantity or cost.
+- Keep leading zeroes in article numbers. Never use the barcode digits as the article.
+- Return null when a field is missing or unclear.`;
 
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,

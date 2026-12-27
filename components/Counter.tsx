@@ -2,16 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Camera, Check, ImagePlus, Minus, Plus, ScanBarcode, Search, Trash2, X } from "lucide-react";
-import { formatINR, getProductAvailable, getProductDisplayName, normalizeBarcode } from "@/lib/inventory";
+import { formatINR, getAvailableForSize, getProductAvailable, getProductDisplayName, normalizeBarcode } from "@/lib/inventory";
 import { parseBarcodePayload, playScanFeedback } from "@/lib/labelParser";
 import { extractProductFromImage } from "@/lib/scanner";
 import { identity, Line, matchScan, Mode, newProduct, preview, searchProduct } from "@/lib/stock";
 import { Product, ScannedLabel } from "@/lib/types";
+import { Checkout } from "./Checkout";
 import { CameraScanner } from "./CameraScanner";
 import { ProductEditor } from "./ProductEditor";
 import { Thumbnail } from "./Sneaker";
+import "./sticker.css";
 
-type Draft = { product: Product; code: string; size: string; known: boolean; photo?: Blob };
+type Draft = { product: Product; code: string; size: string; known: boolean; rawText?: string; issue?: string; sticker?: Blob; sample?: boolean; photo?: Blob };
 
 function snapshot(video: HTMLVideoElement) {
   const canvas = document.createElement("canvas");
@@ -33,6 +35,9 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
   onSales: () => void;
 }) {
   const sale = mode === "out";
+  const [saved,setSaved] = useState<Line[]>([]);
+  const [checkout,setCheckout] = useState(false);
+  const [loose,setLoose] = useState(false);
   const [camera, setCamera] = useState(false);
   const [draft, setDraft] = useState<Draft>();
   const [query, setQuery] = useState("");
@@ -46,14 +51,14 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
   const lock = useRef(false);
   useEffect(() => () => { scanId.current++; }, []);
 
-  const busy = blocked || !!status || !!draft;
+  const busy = checkout || blocked || !!status || !!draft;
   const pairs = lines.reduce((n,l) => n + l.quantity, 0);
   const amount = lines.reduce((n,l) => n + l.quantity * (l.price ?? l.product.sellingPrice), 0);
   let catalog = products;
   let conflict = "";
   try { catalog = preview(products, lines, mode); }
   catch (err) { conflict = err instanceof Error ? err.message : "Review the list."; }
-  const matches = catalog.filter(p => searchProduct(p, query));
+  const matches = catalog.filter(p => (loose ? p.itemType==="Loose" : p.itemType==="Box") && searchProduct(p, query));
   const controlsDisabled = busy || !!conflict;
 
   function fail(message: string) {
@@ -67,14 +72,20 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
     setDraft(undefined);
     setWarning("");
     setQuery("");
+    setSaved([]);
     setLines(updated);
+    if (camera) document.getElementById("scanner")?.scrollIntoView({block:"start"});
     playScanFeedback(mode);
 
   }
 
-  function open(product?: Product, code = "", size = "", photo?: Blob, label?: ScannedLabel) {
+  function open(product?: Product, code = "", size = "", photo?: Blob, label?: ScannedLabel, issue?: string, sample = false) {
     if (sale && !product) {
       fail("No exact match. Search for the article below or receive it in Stock In.");
+      return;
+    }
+    if (sale && product && size && getAvailableForSize(product,size) < 1) {
+      fail(product.article + " · Size " + size + " is out of stock.");
       return;
     }
     if (sale && product && !getProductAvailable(product)) {
@@ -82,42 +93,65 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
       return;
     }
     setWarning("");
-    setDraft({ product: product || newProduct(label), code, size, known: !!product, photo: sale ? undefined : photo });
+    setDraft({ product: product || newProduct(label), code, size, known: !!product, rawText: label?.rawText, sample, issue, sticker: photo, photo: sale || product || sample ? undefined : photo });
   }
 
-  async function scan(raw = "", file?: Blob, video?: HTMLVideoElement) {
+  async function scan(raw = "", file?: Blob, video?: HTMLVideoElement, sample = false) {
     if (lock.current || controlsDisabled) return;
     lock.current = true;
     const token = ++scanId.current;
     setWarning("");
     try {
+      if (sample) {
+        setStatus("Opening sample sticker...");
+        const response = await fetch("/sample-sticker.jpg");
+        if (!response.ok) throw Error("Sample unavailable.");
+        file = await response.blob();
+      }
+      let issue = "";
       let label = parseBarcodePayload(raw);
       let { product, size, code } = matchScan(catalog, label);
       const linked = product && code && product.barcodeSizes?.[code];
-      if (product && size && (linked || label.confidence === "high")) {
+      if (sale && product && size && (linked || label.confidence === "high")) {
         await add([{ product, size, code, quantity: 1 }]);
         return;
       }
-      if (video && (!product || (!size && !sale))) {
+      if (video && (!product || !sale || !size)) {
         setStatus("Capturing box…");
         file = await snapshot(video);
       }
       if (token !== scanId.current) return;
-      if (file && (!product || !size)) {
+      if (file) {
         setStatus("Reading label…");
         try {
           label = await extractProductFromImage(file, { itemType: "Box", qualityTier: "Company" },
             msg => { if (token === scanId.current) setStatus(msg); }, raw);
-          ({ product, size, code } = matchScan(catalog, label));
+          ({ product, size, code } = matchScan(sample ? [] : catalog, label));
+          const savedBox = code && catalog.find(p=>p.barcodes.includes(code));
+          if (savedBox && label.company && label.article && label.colour &&
+              identity(savedBox) !== identity(newProduct(label))) {
+            if (sale) return fail("Sticker differs from saved barcode. Select the matching product.");
+            product = undefined;
+            issue = "Barcode conflict. Check the sticker before adding.";
+          }
+          if (!savedBox && (!label.company || !label.colour || !label.article)) product = undefined;
+          if (label.size && size && label.size !== size) {
+            issue = "Sticker size " + label.size + " differs from saved size " + size + ". Check the size.";
+            size = "";
+          }
+          if (product && (!label.article || !label.size || !label.mrp)) {
+            const missing = [!label.article && "article", !label.size && "size", !label.mrp && "MRP"].filter(Boolean);
+            issue += " Check " + missing.join(", ") + ". Unclear on sticker.";
+          }
         } catch {
-          // Keep the original code and photo available for manual review.
+          issue = "Could not read sticker. Check your connection, retake the photo or type the details.";
         }
       }
       if (token !== scanId.current) return;
-      if (product && size && product.barcodeSizes?.[code] === size) {
+      if (product && size && !issue && sale && product.barcodeSizes?.[code] === size) {
         await add([{ product, size, code, quantity: 1 }]);
       } else {
-        open(product, code, size, product ? undefined : file, label);
+        open(product, code, size, file, label, issue, sample);
       }
     } catch (err) {
       if (token === scanId.current) fail(err instanceof Error ? err.message : "Could not read this box.");
@@ -138,12 +172,16 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
 
   return <>
     <div className="section-heading">
-      <h1>{sale ? "Stock Out" : "Stock In"}</h1>
+      <h1>{sale ? "Sell" : "Scan In"}</h1>
       {sale && <button className="link" onClick={onSales}>View sales & undo</button>}
     </div>
     <div className="counter">
-      <div className="panel tools">
-        <div className="between"><h2>Scan a box</h2>
+      <div className="panel tools" id="scanner">
+        {sale && <div className="alternates">{["Box","Loose"].map((name,i)=>
+          <button className={"btn "+(loose===!!i?"primary":"")} key={name} disabled={busy}
+            onClick={()=>{setLoose(!!i); setCamera(false); setQuery("");setWarning("");}}>{name}</button>)}</div>}
+        {!loose && <>
+        <div className="between"><h2>{sale ? "Scan a box" : "Scan a sticker"}</h2>
           <span className="count">{lines.length} {lines.length === 1 ? "entry" : "entries"} · {pairs} {pairs === 1 ? "pair" : "pairs"}</span>
         </div>
         {newest && <button className="scan-result" onClick={() => document.getElementById("queue")?.scrollIntoView({ block: "start" })}>
@@ -152,20 +190,42 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
           <span className="link">Review</span></button>}
         {camera ? <>
           <CameraScanner mode={mode} active busy={controlsDisabled} rearm={rearm}
-            actionLabel="Read label" hintText="Fit label in frame" overlayPrimary={newest ? newest.product.article + " · Size " + newest.size : ""}
+            actionLabel="Read sticker" hintText="Fit the whole sticker" overlayPrimary={newest ? newest.product.article + " · Size " + newest.size : ""}
             statusText={status} onBarcodeDetected={(code, video) => scan(code, undefined, video)}
             onCaptureFrame={file => scan("",file)}/>
           <div className="between">
             <button className="link" disabled={busy} onClick={() => setRearm(n => n+1)}>Scan same code again</button>
             <button className="btn" onClick={() => setCamera(false)}>Stop camera</button>
           </div>
-        </> : <button className="scan-start" disabled={controlsDisabled} onClick={() => setCamera(true)}>
+        </> : !draft && <button className="scan-start" disabled={controlsDisabled} onClick={() => setCamera(true)}>
           <ScanBarcode size={49} strokeWidth={1.5}/>
           <span className="btn primary"><Camera size={19}/>Start camera</span>
-          <span>Scan multiple boxes, then confirm together.</span>
+          <span>{sale ? "Scan multiple boxes, then confirm together." : "Show the whole sticker and tap Read sticker."}</span>
         </button>}
+        {!sale && draft && <ProductEditor initial={draft.product} busy={saving || blocked} close={() => setDraft(undefined)} scan={{...draft,mode}}
+          onSave={async (product,photo,sizes,code)=>{
+            const [size,quantity] = Object.entries(sizes || {})[0];
+            const existing = catalog.find(p=>identity(p)===identity(product));
+            const item = existing ? {...existing, mrp:product.mrp, purchasePrice:product.purchasePrice} : {
+              ...newProduct(),company:product.company,brand:product.company,article:product.article,
+              colour:product.colour,mrp:product.mrp,purchasePrice:product.purchasePrice,sellingPrice:product.sellingPrice
+            };
+            await add([{product:item,photo,size,quantity,code:normalizeBarcode(code || ""),price:product.sellingPrice}]);
+          }}/>}
+        {!draft && <>
+        {!sale && <div className="sticker-actions">
+          <label className="btn primary"><Camera size={17}/>Take sticker photo
+            <input className="sr-only" type="file" capture="environment" accept="image/*" disabled={controlsDisabled}
+              onChange={e => {
+                const file = e.target.files?.[0];
+                if (file) void scan("",file);
+                e.target.value = "";
+              }}/>
+          </label>
+          <button className="link" disabled={controlsDisabled} onClick={() => void scan("",undefined,undefined,true)}>Try sample sticker</button>
+        </div>}
         <div className="alternates">
-          <label className="btn"><ImagePlus size={17}/>Label photo
+          <label className="btn"><ImagePlus size={17}/>Upload sticker
             <input className="sr-only" type="file" accept="image/*" disabled={controlsDisabled}
               onChange={e => {
                 const file = e.target.files?.[0];
@@ -175,32 +235,41 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
           </label>
           {!sale && <button className="btn" disabled={controlsDisabled} onClick={() => open()}><Plus size={17}/>New article</button>}
         </div>
+        </>}
+        </>}
         {status && <p className="between" role="status">{status}
           <button className="link" onClick={() => {
             scanId.current++; lock.current = false; setStatus("");
           }}>Cancel</button></p>}
         {(warning || conflict) && <p role="alert" className="problem">{warning || conflict}</p>}
-        <form className="lookup" onSubmit={e => { e.preventDefault(); if (query.trim()) void scan(query.trim()); }}>
+        {!draft && <form className="lookup" onSubmit={e => { e.preventDefault(); if (query.trim() && !loose) void scan(query.trim()); }}>
           <label className="find"><Search size={17}/><input type="search" aria-label="Article or barcode"
-            placeholder="Search or type barcode" value={query} onChange={e => setQuery(e.target.value)}/></label>
-          <button className="btn" disabled={controlsDisabled || !query.trim()}>Scan</button>
-        </form>
-        {(!!query || !camera) && <div className="matches">
+            placeholder={loose ? "Model name or sticker rate" : "Search or type barcode"} value={query} onChange={e => setQuery(e.target.value)}/></label>
+          {!loose && <button className="btn" disabled={controlsDisabled || !query.trim()}>Scan</button>}
+        </form>}
+        {!draft && (!!query || !camera) && <div className={loose ? "photo-grid" : "matches"}>
           {matches.map((p,i) => <button key={p.id || i} className="match" onClick={() => open(p)} disabled={controlsDisabled}>
             <Thumbnail category={p.category} url={p.photoUrl}/>
-            <span><strong>{getProductDisplayName(p)}</strong><span className="subline">#{p.article} · {getProductAvailable(p)} left</span></span>
-            <Plus size={17}/>
+            <span><strong>{getProductDisplayName(p)}</strong>
+              <span className="subline">{loose ? formatINR(p.mrp) : "#"+p.article} · {p.colour} · {getProductAvailable(p)} left</span></span>
+            {!loose && <Plus size={17}/>}
           </button>)}
           {!matches.length && <p>No matching articles</p>}
         </div>}
       </div>
       <section id="queue" className="panel queue">
-        <div className="between"><h2>{sale ? "Review sale" : "Receiving list"} <small>{pairs} {pairs === 1 ? "pair" : "pairs"}</small></h2>
+        <div className="between"><h2>{sale ? "Current bill" : "Pending stock"} <small>{pairs} {pairs === 1 ? "pair" : "pairs"}</small></h2>
           {lines.length > 0 && <button className="link" disabled={busy} onClick={() => {
             if (window.confirm("Clear all unsaved scans?")) { setLines([]); setWarning(""); }
           }}>Clear list</button>}
         </div>
-        {!lines.length && <div className="empty">
+        {!lines.length && !!saved.length && <div className="saved-pairs" role="status">
+          <strong><Check size={18}/> Saved to stock · {saved.reduce((n,l)=>n+l.quantity,0)} pairs</strong>
+          {saved.map((l,i)=><div key={i}>
+            <b>{l.product.company} #{l.product.article}</b> · {l.product.colour} · Size {l.size} × {l.quantity} · {formatINR(l.product.mrp)}
+          </div>)}
+        </div>}
+        {!lines.length && !saved.length && <div className="empty">
           <ScanBarcode size={33}/><h3>Ready for your first scan</h3>
           <p>Adjust quantities and prices before you confirm.</p>
         </div>}
@@ -209,6 +278,7 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
           return <div key={index} className="queued">
             <div><strong>{getProductDisplayName(l.product)} · #{l.product.article}</strong>
               <div className="box-info"><b>Size {l.size}</b> · {l.product.colour || "Colour unknown"} · MRP {l.product.mrp ? formatINR(l.product.mrp) : "—"} {l.photo && " · Photo"}</div>
+              {sale && <div className="box-info">{getAvailableForSize(l.product,l.size)} available before this line</div>}
               <label className="sale-price">Selling ₹
                 <input type="number" min="0.01" step="0.01" inputMode="decimal" disabled={busy}
                   value={(l.price ?? l.product.sellingPrice) || ""}
@@ -232,11 +302,12 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
         {!!pairs && <button className="btn primary confirm" disabled={controlsDisabled || lines.some(l => !(l.price ?? l.product.sellingPrice))} onClick={() => {
           setCamera(false);
 
-          void confirm(lines);
-        }}><Check size={19}/>{saving ? "Saving…" : (sale ? "Confirm Stock Out · " + pairs + " · " + formatINR(amount) : "Confirm Stock In · " + pairs + (pairs === 1 ? " pair" : " pairs"))}</button>}
+          if (sale) setCheckout(true); else void confirm(lines).then(ok=>{if(ok) setSaved(lines);});
+        }}><Check size={19}/>{saving ? "Saving…" : (sale ? "Review sale · " + pairs + " · " + formatINR(amount) : "Confirm Stock In · " + pairs + (pairs === 1 ? " pair" : " pairs"))}</button>}
       </section>
     </div>
-    {draft && <ProductEditor initial={draft.product} busy={saving} close={() => setDraft(undefined)} scan={{...draft,mode}}
+    {checkout && <Checkout lines={lines} saving={saving} confirm={confirm} close={()=>setCheckout(false)}/>}
+    {sale && draft && <ProductEditor initial={draft.product} busy={saving} close={() => setDraft(undefined)} scan={{...draft,mode}}
       onSave={async (product, photo, sizes, code) => {
         const selected = Object.entries(sizes || {}).filter(([,qty]) => qty > 0);
         await add(selected.map(([size, quantity],i) => ({

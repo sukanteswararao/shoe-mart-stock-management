@@ -1,12 +1,11 @@
 import {
-  formatINR,
+  formatINR, inventoryItem,
   getActiveSizes,
-  getAvailableForSize,
   getProductAvailable,
   getProductDisplayName,
   getProductStatus,
 } from "./inventory";
-import { ALL_SIZES, Product, Sale } from "./types";
+import { Product, Sale } from "./types";
 
 export type Expense = { id: string; date: string; name: string; amount: number };
 export type ReportTimeframe = "Today" | "Weekly" | "Monthly" | "On-Demand";
@@ -98,6 +97,23 @@ export function buildWhatsAppReportText(products: Product[], sales: Sale[], opti
       lines.push("", "*SHOP EXPENSES*");
       expenses.forEach(e => lines.push("• " + date(e.date) + " · " + e.name + " · " + formatINR(e.amount)));
     }
+    if (filtered.length) {
+      const ranked = new Map<string,{label:string; qty:number}>();
+      for (const sale of filtered) {
+        const key = sale.productId || sale.productName + "#" + sale.article;
+        const entry = ranked.get(key) || {label:[sale.productName,sale.article !== sale.productName && sale.article,sale.colour].filter(Boolean).join(" · "),qty:0};
+        entry.qty += sale.quantity;
+        ranked.set(key,entry);
+      }
+      const modes = ["Cash","UPI"] as const;
+      for (const mode of modes) {
+        const amount = totals(filtered.filter(s => s.paymentMode === mode),[]).revenue;
+        if (amount) lines.push(mode + "  " + formatINR(amount));
+      }
+      lines.push("", "*TOP SELLERS*");
+      [...ranked.values()].sort((a,b) => b.qty-a.qty).slice(0,10).forEach((r,i) =>
+        lines.push((i+1) + ". " + r.label + " · " + r.qty + " pairs"));
+    }
     if (filtered.length) lines.push("", "*SOLD BY SIZE*");
     const groups = new Map<string, { label: string; qty: number; amount: number }>();
     for (const sale of filtered) {
@@ -116,8 +132,8 @@ export function buildWhatsAppReportText(products: Product[], sales: Sale[], opti
     const low = products.filter(p => getProductStatus(p) !== "In Stock").length;
     lines.push("", "*CURRENT STOCK* · " + count + " pairs", products.length + " articles · " + low + " low or empty");
     for (const p of products) {
-      const sizes = getActiveSizes(p).map(s => s + "×" + getAvailableForSize(p,s)).join("  ");
-      lines.push("• " + (p.nickname || getProductDisplayName(p)) + " #" + p.article + " " + p.colour +
+      const sizes = Object.entries(inventoryItem(p).sizes).map(([s,n]) => s + "×" + n).join("  ");
+      lines.push("• " + (p.itemType === "Loose" ? getProductDisplayName(p) : p.company + " #" + p.article) + " " + p.colour +
         " · " + formatINR(p.sellingPrice) + " · " + getProductAvailable(p) + " pairs", sizes);
     }
   }
@@ -130,12 +146,12 @@ export function cleanWhatsAppPhone(input: string): string {
   return digits;
 }
 
+export function reportLink(text: string, phoneNumber = process.env.NEXT_PUBLIC_REPORT_PHONE || "") {
+  return "https://wa.me/" + cleanWhatsAppPhone(phoneNumber) + "?text=" + encodeURIComponent(text);
+}
+
 export function openWhatsAppChat(text: string, phoneNumber?: string) {
-  const phone = cleanWhatsAppPhone(phoneNumber || "");
-  const encoded = encodeURIComponent(text);
-  const url = phone
-    ? `https://wa.me/${phone}?text=${encoded}`
-    : `https://wa.me/?text=${encoded}`;
+  const url = reportLink(text, phoneNumber);
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
@@ -213,7 +229,7 @@ export function exportInventoryCSV(products: Product[]) {
   ];
 
   products.forEach((p) => {
-    const active = ALL_SIZES.filter((s) => (p.stock[s] || 0) > 0 || (p.sold[s] || 0) > 0);
+    const active = getActiveSizes(p);
     const list = active.length > 0 ? active : ["—"];
     list.forEach((size) => {
       const stock = size === "—" ? 0 : p.stock[size] || 0;

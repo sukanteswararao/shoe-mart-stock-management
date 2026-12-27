@@ -22,7 +22,7 @@ function load(file) {
 }
 const { preview, matchScan, newProduct } = load("stock");
 const { getProductAvailable, mapDbProduct, buildSizesStockPayload, findMatchingProduct } = load("inventory");
-const { parseLabelText, parseBarcodePayload } = load("labelParser");
+const { parseLabelText, parseBarcodePayload, combineReadings } = load("labelParser");
 const product = newProduct({article: "01", company: "Paragon"});
 const line = (product, size, code, quantity = 1) => ({ product, size, code, quantity });
 
@@ -66,6 +66,44 @@ test("Box sticker and structured barcode", () => {
   assert.equal(parseBarcodePayload("PAR-01|9|599").size,"9");
   assert.equal(parseBarcodePayload("8901234567890").article,undefined);
 });
+test("Sticker without barcode separates article, size, printed MRP and packing date", () => {
+  const p = parseLabelText("PARAGON\nArticle No. : 01\nColour : Blue\nSIZE : 5\nMRP : Rs. 229.00\nPacked 15/10/2026");
+  assert.deepEqual([p.brand,p.article,p.colour,p.size,p.mrp,p.barcode], ["Paragon","01","Blue","5",229,undefined]);
+  const catalog = preview([], [line(newProduct(p), p.size, "")], "in");
+  const second = parseLabelText("PARAGON\nART. NO. : 01\nCOLOUR : BLACK\nSIZE : UK 08\nM.R.P. Rs. 599.00\n8901234567890");
+  assert.deepEqual([second.article,second.size,second.mrp], ["01","8",599]);
+  assert.equal(matchScan(catalog,second).product,undefined);
+  const {product, size} = matchScan(catalog,{...second,colour:" blue "});
+  assert.equal(product.mrp,599);
+  const merged = preview(catalog,[line(product, size, "")], "in");
+  assert.equal(merged.length,1);
+  assert.equal(merged[0].stock["5"],1);
+  assert.equal(merged[0].stock["8"],1);
+});
+test("Punctuation, separated digits, leading zeroes and distinct selling rates", () => {
+  const p = parseLabelText("BRAND: City Walk\nART NO.\n0098-A\nSIZE (UK/IND) : 05\nCOST Rs 115\nM.R.P. (incl of taxes) : ₹ 1,299.50");
+  assert.deepEqual([p.brand,p.article,p.size,p.purchasePrice,p.mrp],["City Walk","0098-A","5",undefined,1299.5]);
+  assert.equal(parseLabelText("SIZE UK 5 M R P: Rs. 2 2 9 /-").mrp,229);
+  assert.equal(parseLabelText("MRP\nRs. 229.00").mrp,229);
+  assert.equal(parseLabelText("SIZE UK 02").size,"2");
+  assert.equal(parseLabelText("BATA\n\nSIZE UK\n\n10").size,"10");
+  assert.equal(parseLabelText("MRP229\nSIZE5").mrp,229);
+  assert.equal(parseBarcodePayload("A-03|05|229").size,"5");
+});
+test("Never use wholesale, packing date, discount or barcode as retail price", () => {
+  for (const raw of ["MRP: 15/10/2026","MRP: 15% OFF","MRP : 8901234567890","MRP: unreadable\nCOST Rs. 15","COST Rs 15","SALE Rs 15","8901234567890"]) {
+    assert.equal(parseLabelText(raw).mrp,undefined,raw);
+  }
+  assert.equal(parseLabelText("PARAGON\nBARCODE 8901234567890").article,undefined);
+});
+test("Uncertain readings require review and majority agreement restores missed digits", () => {
+  const bad = parseLabelText("MRP 15 SIZE 8");
+  const good = parseLabelText("MRP 229 SIZE 5");
+  assert.equal(combineReadings([bad, good]).mrp,undefined);
+  assert.equal(combineReadings([bad, good]).size,undefined);
+  assert.equal(combineReadings([bad, good, good]).mrp,229);
+  assert.equal(combineReadings([bad, good, good]).size,"5");
+});
 test("Reject invalid sizes, fractions and negative movements", () => {
   for (const [size,qty] of [["0",1],["8",0],["7",-1],["9",0.5]])
     assert.throws(() => preview([], [line(product,size,"",qty)],"in"));
@@ -100,21 +138,62 @@ test("A later purchase price change does not change recorded sale costs",()=>{
 });
 
 test("Box colours and MRPs survive a second size and a database round trip", () => {
-  const [a] = preview([], [line({...product,colour:"Black",mrp:499},"7","10000111"),
+  const [a,b] = preview([], [line({...product,colour:"Black",mrp:499},"7","10000111"),
     line({...product,colour:"Tan",mrp:599},"9","10000112")], "in");
   const p = mapDbProduct({id:"p1",article_number:"01",sizes_stock:buildSizesStockPayload(a)});
   const scan = matchScan([p],parseBarcodePayload("10000112"));
   assert.equal(scan.product.colour,"Tan");
   assert.equal(scan.product.mrp,599);
   assert.equal(scan.size,"9");
-  assert.equal(getProductAvailable(p),2);
+  assert.equal(getProductAvailable(p),1);
+  assert.equal(getProductAvailable(b),1);
+  assert.equal(b.colour,"Black");
   assert.equal(parseLabelText("PARAGON\nArticle No. 01\nSize: UK 08\nBLACK\nMRP Rs. 599").size,"8");
 });
 
+test("60 boxes merge across intervening scans by company, article and colour",()=>{
+  const lines = Array.from({length:60},(_,i)=>line(newProduct({company:"Bata",article:String(i),colour:"White"}),"8",""));
+  lines[0]=line({...product,colour:"BLUE"},"7","");
+  lines[11]=line({...product,company:" paragon ",colour:"blue "},"8","");
+  lines[33]=line({...product,colour:"Brown"},"7","");
+  const inventory = preview([],lines,"in");
+  assert.equal(inventory.length,59);
+  assert.equal(inventory.reduce((n,p)=>n+getProductAvailable(p),0),60);
+  const p=matchScan(inventory,parseLabelText("PARAGON\nART NO:01\nBLUE\nSIZE 8")).product;
+  assert.equal(p.stock["7"],1);
+  assert.equal(p.stock["8"],1);
+});
+test("Loose names, custom sizes, colour groups and sale guards survive reload",()=>{
+  const loose = newProduct({itemType:"Loose",model:"Rain Soft",colour:"Red",mrp:200});
+  const rows=preview([], [line(loose,"6.5","",2),line({...loose,model:"rain soft "},"XL",""),line({...loose,colour:"Blue"},"7","")],"in");
+  assert.equal(rows.length,2);
+  const p=mapDbProduct({id:"l",model_number:loose.model,colour:"Red",sizes_stock:buildSizesStockPayload(rows[1])});
+  assert.equal(getProductAvailable(p),3);
+  const sold=preview([p],[line(p,"6.5","")],"out")[0];
+  assert.equal(sold.sold["6.5"],1);
+  assert.equal(sold.sold.XL || 0,0);
+  assert.throws(()=>preview([sold],[line(sold,"6.5","",2)],"out"));
+  assert.equal(load("inventory").inventoryItem(sold).sizes.XL,1);
+});
+test("Factory lines cannot overwrite the sticker's local brand, colour and prices",()=>{
+  const p=parseLabelText("CITY WALK\nModel No: A-019\nSize: 05\nMRP Rs 229\nColour: Teal\nManufactured by Bata\nBlack Road\nFactory Address 15");
+  assert.deepEqual([p.company,p.article,p.size,p.mrp,p.colour],["City Walk","A-019","5",229,"Teal"]);
+  assert.equal(p.model,undefined);
+  assert.doesNotMatch(p.rawText,/Bata|Road|Factory/);
+});
+test("Legacy bills retain payment mode and report ranking uses pair counts",()=>{
+  const p=mapDbSale({id:1,product_name:"Sky · [SM:Cash]",created_at:"2026-10-20",quantity:2,selling_price:99});
+  assert.equal(p.productName,"Sky");
+  assert.equal(p.paymentMode,"Cash");
+  const report=buildWhatsAppReportText([], [p,{...p,productName:"Ocean",quantity:4}],{timeframe:"On-Demand",includeSold:true});
+  assert.match(report,/TOP SELLERS[\s\S]*1\. Ocean[\s\S]*2\. Sky/);
+  assert.match(load("whatsapp").reportLink("A + B","9000000000"),/wa.me\/919000000000\?text=A%20%2B%20B/);
+});
 // Exercise the real PostgREST request builder against an in-memory shop only.
 test("Batch receiving, sales, revision checks and recovery after a rejected sale", async () => {
   const db = { products: [], sales: [] };
   let rejectNext = false;
+  let legacy = false;
   const supabase = createClient("https://mock.invalid","test", {
     auth: { persistSession:false, autoRefreshToken:false },
     global: { fetch: async (url, opts) => {
@@ -127,6 +206,8 @@ test("Batch receiving, sales, revision checks and recovery after a rejected sale
         return Response.json({message:"Rejected sale"},{status:400});
       }
       const body = opts.body && JSON.parse(opts.body);
+      if (legacy && table==="sales" && body?.payment_mode)
+        return Response.json({code:"PGRST204",message:"Missing payment_mode column"},{status:400});
       let result = rows;
       if (method === "POST") {
         const row = {...body,id:"row" + rows.length};
@@ -157,10 +238,11 @@ test("Batch receiving, sales, revision checks and recovery after a rejected sale
   const { products:[p] } = await readStore();
   assert.equal(db.products.length,1);
   assert.equal(getProductAvailable(p),5);
-  await commitBatch([{...line(p,"8","Y"),price:450},line(p,"7","X")], "out", list => pending.push(list.length));
+  await commitBatch([{...line(p,"8","Y"),price:450,paymentMode:"UPI"},line(p,"7","X")], "out", list => pending.push(list.length));
   assert.deepEqual(pending,[0,1,0]);
   const { products:[sold],sales } = await readStore();
   assert.equal(sales[0].price,450);
+  assert.equal(sales[0].paymentMode,"UPI");
   assert.equal(sold.sellingPrice,500);
   assert.equal(getProductAvailable(sold),3);
   await assert.rejects(saveProduct(p), /Inventory changed/);
@@ -170,4 +252,19 @@ test("Batch receiving, sales, revision checks and recovery after a rejected sale
   await assert.rejects(commitBatch([line(p,"7","X")],"out",()=>assert.fail()), /Rejected sale/);
   assert.equal(getProductAvailable((await readStore()).products[0]),4);
   assert.equal(db.sales.length,1);
+  legacy=true;
+  const current=(await readStore()).products[0];
+  await commitBatch([{...line(current,"8","Y"),paymentMode:"Cash"}],"out",()=>{});
+  const after=(await readStore());
+  assert.equal(after.sales.length,2);
+  assert.equal(after.sales.at(-1).paymentMode,"Cash");
+  assert.equal(getProductAvailable(after.products[0]),3);
+  const bulk = Array.from({length:60},(_,i)=>line({...input,colour:i%2 ? "Brown" : "Blue"},i%3 ? "7" : "8",""));
+  await commitBatch(bulk,"in",()=>{});
+  const stored=(await readStore()).products.filter(p=>p.colour);
+  assert.equal(stored.length,2);
+  for (const row of stored) {
+    assert.equal(row.stock["7"],20);
+    assert.equal(row.stock["8"],10);
+  }
 });

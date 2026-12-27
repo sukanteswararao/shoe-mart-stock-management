@@ -43,8 +43,8 @@ export function LedgerView({ products, sales, loading, onEdit, onChange }: {
         </span></div>
         <h1>Stock overview</h1>
         <div className="actions">
-          <button className="btn primary" onClick={() => onChange("in")}><ScanBarcode size={21}/>Stock In</button>
-          <button className="btn" onClick={() => onChange("out")}><ArrowUpRight size={20}/>Stock Out</button>
+          <button className="btn primary" onClick={() => onChange("in")}><ScanBarcode size={21}/>Scan In</button>
+          <button className="btn" onClick={() => onChange("out")}><ArrowUpRight size={20}/>Sell</button>
         </div>
       </div>
     </section>
@@ -60,7 +60,7 @@ export function LedgerView({ products, sales, loading, onEdit, onChange }: {
           <span>{label}<strong key={value}>{loading && !products.length ? "—" : value}</strong></span>
         </button>)}
     </div>
-    <section className="panel catalogue" id="articles">
+    <section className="catalogue pos-stock" id="articles">
       <div className="toolbar">
         <h2>Inventory <small>{filtered.length}</small></h2>
         <label className="find"><Search size={17}/>
@@ -74,23 +74,21 @@ export function LedgerView({ products, sales, loading, onEdit, onChange }: {
       <div className="filters">{filters.map(f =>
         <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{f === "All" ? "All items" : f}</button>)}
       </div>
-      <div className="product columns">
-        <span>Product</span><span>Size × Pairs</span><span>Available</span><span>Selling price</span><span>Status</span>
-      </div>
+      <div className="stock-cards">
       {filtered.map(p => {
         const status = getProductStatus(p);
         const sizes = getActiveSizes(p);
-        return <button key={p.id} className="product entry" onClick={() => onEdit(p)}>
+        return <button key={p.id} className="stock-card panel entry" onClick={() => onEdit(p)}>
           <span className="item">
             <Thumbnail url={p.photoUrl} category={p.category}/>
             <span>
-              <strong>{p.nickname || getProductDisplayName(p)}</strong>
-              <span className="subline">#{p.article} · {p.category}{p.colour && " · " + p.colour}</span>
+              <strong>{p.itemType==="Loose" ? getProductDisplayName(p) : (p.company || p.brand) + " #" + p.article}</strong>
+              <span className="subline">{p.colour || "—"} · {p.itemType}</span>
             </span>
           </span>
           <span className="sizes">{sizes.map(size =>
             <span key={size} className={getAvailableForSize(p,size) ? "" : "zero"}>
-              {size}<i>×</i>{getAvailableForSize(p,size)}
+              {size}<i>•</i>{getAvailableForSize(p,size)}
             </span>)}{!sizes.length && "—"}</span>
           <span className="qty">{getProductAvailable(p)} <i>pairs</i></span>
           <span className="price">{formatINR(p.sellingPrice)}{p.mrp > 0 && <small>MRP {formatINR(p.mrp)}</small>}</span>
@@ -98,6 +96,7 @@ export function LedgerView({ products, sales, loading, onEdit, onChange }: {
           <ChevronRight className="more" size={17}/>
         </button>;
       })}
+      </div>
       {!filtered.length && <div className="empty">
         <PackageOpen size={34}/>
         <h3>{loading ? "Waiting for inventory" : products.length ? "No matching articles" : "Add your first article"}</h3>

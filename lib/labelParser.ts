@@ -77,8 +77,29 @@ export function parseLabelText(
   rawText: string,
   defaults?: { itemType?: ItemType; qualityTier?: QualityTier; barcode?: string }
 ): ScannedLabel {
-  const text = (rawText || "").replace(/\r/g, "\n").trim();
-  const upper = text.toUpperCase();
+  // Exclude factory and address blocks, including wrapped continuations, but
+  // retain the product fields when a label places them after the address.
+  const field = /\b(?:BRAND|COMPANY|ART(?:ICLE)?|MODEL|STYLE|S[I1]ZE|SZ|UK|COLOU?R|CLR|M[. ]*R[. ]*P|MAXIMUM RETAIL PRICE)\b/i;
+  const metadata = /\b(?:MANUFACTURED|MANUFACTURER|MARKETED|FACTORY|REGD|OFFICE|CUSTOMER CARE|ADDRESS|PACKED BY|MFG|MFD|MADE IN|PINCODE|GSTIN|TALUK|DISTRICT|ROAD|INDUSTRIAL|EMAIL|PHONE|PLOT NO)\b/i;
+  let inAddress = false;
+  const text = (rawText || "").split(/\r?\n/).map(line=>{
+    const start = line.search(metadata);
+    const prefix = start >= 0 ? line.slice(0,start).trim() : line;
+    if (start >= 0) {
+      const rest = line.slice(start);
+      const after = rest.search(/\b(?:ART(?:ICLE)?\s*(?:NO|#|:)|SIZE\s*(?:UK|:|\d)|COLOU?R\s*:|M[. ]*R[. ]*P)\b/i);
+      if (after >= 0) {
+        inAddress = false;
+        return (field.test(prefix) ? prefix + " " : "") + rest.slice(after);
+      }
+      inAddress = true;
+      return field.test(prefix) ? prefix : "";
+    }
+    if (field.test(line)) inAddress = false;
+    return inAddress ? "" : line;
+  }).join("\n").trim();
+  // OCR often separates boxed values from their headings with blank lines.
+  const upper = text.toUpperCase().replace(/\n\s*\n/g, "\n").replace(/[ \t]+/g, " ");
   const lines = text
     .split("\n")
     .map((l) => l.trim())
@@ -95,138 +116,115 @@ export function parseLabelText(
     }
   }
 
-  // 2. Detect Article / Model / Style Number
+  // Prefer named fields over bare numbers, dates, batch codes and EANs.
+  const printedBrand = upper.match(/\b(?:BRAND|COMPANY)(?: NAME)?[. :\-]+([A-Z][A-Z &]{1,26}?)(?=\s+(?:ART|SIZE|MODEL|COLO|MRP)|[^A-Z &]|$)/)?.[1];
+  if (printedBrand) company = titleCase(printedBrand.trim());
+
+  if (!company && lines[0] && /^[a-z][a-z &-]{2,23}$/i.test(lines[0]) &&
+      !field.test(lines[0]) && !/FOOTWEAR|QTY|PAIR|SLIPPER|SHOE|SANDAL|TAX|PRODUCT|INDIA/i.test(lines[0]) &&
+      !KNOWN_COLOURS.includes(lines[0].toUpperCase())) company = titleCase(lines[0]);
+
   let article = "";
   const articlePatterns = [
-    /(?:ARTICLE|ART\.?|STYLE|MODEL|ITEM\s*CODE|CODE)\s*(?:NO\.?\s*[:#-]?|#|:|-|\s)\s*([A-Z0-9][A-Z0-9\-/]{1,16})/i,
-    /\b([A-Z]{2,4}[-][0-9]{2,5}[A-Z]?)\b/,
-    /\b((?:PAR|WLK|BAT|CMP|SPX|FLT|VKC|RLX|LIB|ACT)[A-Z0-9\-]{1,10})\b/i,
+    /\bART(?:[I1]CLE)?[. :#-]*(?:N[O0]\.?|NUMBER|CODE|ID)?[. :#=\-]*\n? *([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
+    /\b(?:STYLE|MODEL|ITEM|PRODUCT|DESIGN|SKU|CAT)\b[.\s:#-]*(?:N[O0]\.?|NUMBER|CODE|ID)?[. :#=\-]*\n?[ ]*([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
+    /\bCODE[. :#=\-]+([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
+    /\b([A-Z]{2,5}-\d{2,6}[A-Z]?)\b/,
+    /\b((?:PAR|WLK|BAT|CMP|SPX|FLT|VKC|RLX|LIB|ACT)\d{2,7}[A-Z]?)\b/,
   ];
-  for (const regex of articlePatterns) {
-    const match = text.match(regex);
-    if (match && match[1]) {
-      article = match[1].toUpperCase().replace(/[^A-Z0-9\-/]/g, "");
-      if (article.length >= 2 && article !== company.toUpperCase() && !/^(MRP|SIZE|RS|IND|QTY|DATE|MFD|PKD)$/i.test(article)) {
-        break;
-      }
-      article = "";
-    }
+  for (const pattern of articlePatterns) {
+    const candidate = upper.match(pattern)?.[1];
+    if (!candidate || candidate.length > 20 || !/\d/.test(candidate) || /^\d{12,14}$/.test(candidate)) continue;
+    article = candidate;
+    break;
   }
 
-  // 3. Detect Size
   let size = "";
-  const sizePatterns = [
-    /(?:SIZE|SZ)\s*(?:NO\.?|#|:|-|\s)\s*(?:(?:UK|IND)\s*)?0?(M[1-5]|K(?:[5-9]|1[0-3])|1[0-4]|[5-9])\b/i,
-    /\b(?:UK|IND|INDIA)\s*[:.\-\s]?\s*0?(1[0-4]|[5-9])\b/i,
-    /\b(M[1-5]|K(?:[5-9]|1[0-3]))\b/i,
-  ];
-  for (const regex of sizePatterns) {
-    const match = upper.match(regex);
-    if (match && match[1]) {
-      size = normalizeSize(match[1]);
+  for (const pattern of [
+    /\b(?:S[I1]ZE|SZ)(?=\b|\d)[ .:#()=\-]*(?:NO[. :]*)?(?:(?:UK|IND(?:IA)?)(?:\s*\/\s*(?:UK|IND(?:IA)?))?)?[ .:#()=\-]*\n? *(M[1-5]|K(?:[5-9]|1[0-3])|[0O]?[1-9]|1[0-4]|S)\b(?![.,]\d)/,
+    /\b(?:UK|IND(?:IA)?)\b[ .:#()=\-]*([0O]?[1-9]|1[0-4])\b(?![.,]\d)/,
+    /\b(M[1-5]|K(?:[5-9]|1[0-3]))\b/,
+  ]) {
+    const token = upper.match(pattern)?.[1];
+    if (token) {
+      size = normalizeSize(token.replace(/^O/, "0").replace(/^S$/, "5"));
       break;
     }
   }
 
-  // 4. Detect MRP & Rate
-  let mrp: number | undefined;
-  let purchasePrice: number | undefined;
-
-  const mrpMatch = upper.match(
-    /(?:M\.?\s*R\.?\s*P\.?|MAX\.?\s*RETAIL\s*PRICE)\s*(?:RS\.?|INR|₹|:|-|\s)*([1-9][0-9]{1,4}(?:\.[0-9]{1,2})?)/i
-  );
-  if (mrpMatch && mrpMatch[1]) {
-    mrp = Number(mrpMatch[1]);
-  } else {
-    const rupeeMatch = text.match(/[₹]\s*([1-9][0-9]{1,4}(?:\.[0-9]{1,2})?)/);
-    if (rupeeMatch && rupeeMatch[1]) {
-      mrp = Number(rupeeMatch[1]);
-    } else {
-      const rsMatch = upper.match(/\bRS\.?\s*([1-9][0-9]{1,4})(?:\s*\/-)?/);
-      if (rsMatch && rsMatch[1]) {
-        mrp = Number(rsMatch[1]);
-      }
-    }
+  // Restrict the price to the printed MRP field. Never substitute a date,
+  // discount, wholesale price or an unrelated currency amount.
+  const priceTag = /\b(?:M[. ]*R[. ]*P|MAX(?:IMUM)?[. ]+RETAIL +PRICE)(?=\b|\d)/;
+  const currency = /(?:\u20b9|\bRS\.?|\bINR)\s*/;
+  function amount(value: string) {
+    const cleaned = value.replace(/^[ .:=\-]*(?:\([^)\n]{1,38}\))?[ .:=\-]*\n? */,"")
+      .replace(/^(?:\u20b9|RS\.?|INR|[?])/,"").replace(/^[ .:=\-]*\n? */,"");
+    const match = cleaned.match(/^(\d{1,2}, *\d{3}|\d(?: *\d){1,4})(?: *\. *([0-9O]{1,2}))?(?![A-Z0-9]| *[.,/] *\d| *%| *\d)/);
+    if (!match) return;
+    const valueInRs = Number(match[1].replace(/[ ,]/g, "") + "." + (match[2] || "00").replace(/O/g,"0"));
+    if (valueInRs > 0) return valueInRs;
   }
-
-  const rateMatch = upper.match(
-    /(?:PURCHASE\s*(?:RATE|PRICE)|NET\s*RATE|COST|W\.?S\.?P\.?)\s*(?:RS\.?|INR|₹|:|-|\s)*([1-9][0-9]{1,4}(?:\.[0-9]{1,2})?)/i
-  );
-  if (rateMatch && rateMatch[1]) {
-    purchasePrice = Number(rateMatch[1]);
-    if (!mrp && defaults?.itemType === "Loose") {
-      mrp = purchasePrice;
-    }
+  const tagged = upper.split(priceTag);
+  let mrp = tagged.length > 1 ? amount(tagged[1]) : undefined;
+  if (tagged.length === 1) {
+    const prices = lines.map(l => l.toUpperCase()).filter(l => currency.test(l) &&
+      !/\b(?:WSP|COST|NET|RATE|PURCHASE|DISCOUNT|OFF|SAVE|SELLING|OFFER|SALE|SP)\b/.test(l));
+    if (prices.length === 1) mrp = amount(prices[0].slice(prices[0].search(currency)));
   }
-
   // 5. Detect Colour
-  let colour = "";
+  const namedColour = upper.match(/\b(?:COLOU?R|CLR)[. :#=\-]*\n? *([A-Z]{3,14})\b/)?.[1];
+  let colour = namedColour && !/^(SIZE|MRP|ART|ARTICLE|PACKED|MODEL|PRICE)$/.test(namedColour)
+    ? COLOUR_MAP[namedColour] || titleCase(namedColour) : "";
   for (const col of KNOWN_COLOURS) {
     const regex = new RegExp(`\\b${col}\\b`, "i");
-    if (regex.test(upper)) {
+    if (!colour && regex.test(upper)) {
       colour = COLOUR_MAP[col] || titleCase(col);
       break;
     }
   }
 
-  // 6. Detect Category
-  let category = "Slippers";
-  if (/\b(SHOE|SHOES|RUNNER|RUNNING|SNEAKER|SPORTS|FORMAL)\b/i.test(upper)) {
-    category = "Shoes";
-  } else if (/\b(LOAFER|SLIP[\s-]*ON|MOCASSIN|MOCCASIN)\b/i.test(upper)) {
-    category = "Loafers";
-  } else if (/\b(SANDAL|STRAP|FLOATER)\b/i.test(upper)) {
-    category = "Sandals";
-  } else if (/\b(CLOG|CROCS)\b/i.test(upper)) {
-    category = "Clogs";
-  } else if (/\b(KIDS|CHILD|JUNIOR|BABY)\b/i.test(upper) || /^[MK]/i.test(size)) {
-    category = "Kids Footwear";
-  }
-
-  // 7. Infer Model / Product Name from best informative line
-  let model = "";
-  const skipWords =
-    /^(MRP|M\.R\.P|INCLUSIVE|ALL TAXES|QTY|QUANTITY|MFD|PKD|MANUFACTURED|MARKETED|CUSTOMER|CARE|EMAIL|WWW|HTTP|PACKED|DATE|SIZE|IND|UK|RATE|PRICE|NET|1 PAIR|PAIR)/i;
-  for (const line of lines) {
-    const cleaned = line.replace(/[^a-zA-Z0-9\s\-]/g, " ").replace(/\s+/g, " ").trim();
-    if (cleaned.length < 3 || cleaned.length > 42) continue;
-    if (skipWords.test(cleaned)) continue;
-    if (/^\d+$/.test(cleaned)) continue;
-    if (article && cleaned.toUpperCase() === article) continue;
-    model = cleaned;
-    break;
-  }
-
-  if (!model) {
-    if (company && article) {
-      model = `${company} ${article}${colour ? ` ${colour}` : ""}`;
-    } else if (article) {
-      model = `Article ${article}`;
-    }
-  }
-
   const hits = [company, article, size, mrp].filter(Boolean).length;
   const confidence: ScannedLabel["confidence"] =
-    hits >= 3 ? "high" : hits >= 2 ? "medium" : "low";
+    article && size && mrp ? "high" : hits >= 2 ? "medium" : "low";
 
   return {
     barcode: defaults?.barcode,
     company: company || undefined,
     brand: company || undefined,
-    model: model || undefined,
     article: article || undefined,
     size: size || undefined,
     mrp,
-    purchasePrice,
     sellingPrice: mrp,
     colour: colour || undefined,
-    category,
     itemType: defaults?.itemType || "Box",
     qualityTier: company ? "Company" : qualityTier,
     rawText: text,
     source: "ocr",
     confidence,
   };
+}
+
+// Two page layouts may split a digit or attach a date to the price.
+// Resolve differences by agreement, leaving ties for manual review.
+export function combineReadings(readings: ScannedLabel[]): ScannedLabel {
+  function agree<T extends string | number>(values: (T | undefined)[]) {
+    const counts = new Map<T, number>();
+    for (const v of values) if (v) counts.set(v, (counts.get(v) || 0) + 1);
+    const [best, next] = [...counts].sort((a,b) => b[1] - a[1]);
+    return best && best[1] !== next?.[1] ? best[0] : undefined;
+  }
+  const company = agree(readings.map(r => r.company));
+  const article = agree(readings.map(r => r.article));
+  const size = agree(readings.map(r => r.size));
+  const colour = agree(readings.map(r => r.colour));
+  const price = agree(readings.map(r => r.mrp));
+  const mrp = price && (price >= 100 || readings.filter(r => r.mrp === price).length >= 2) ? price : undefined;
+  const best = readings.slice().sort((a,b) => score(b) - score(a))[0];
+  function score(r: ScannedLabel) {
+    return [r.article && r.article === article, r.size && r.size === size, r.mrp && r.mrp === mrp, r.company, r.colour].filter(Boolean).length;
+  }
+  return { ...best, article, size, colour, company, brand: company, mrp, sellingPrice: mrp,
+    confidence: article && size && mrp ? "high" : "low" };
 }
 
 /**
@@ -324,8 +322,7 @@ export async function preprocessImageForOcr(
     };
   }
 
-  const maxDim = 1600;
-  const scale = width > maxDim || height > maxDim ? Math.min(maxDim / width, maxDim / height) : 1;
+  const scale = Math.min(2, Math.max(1150, Math.min(2048, Math.max(width,height))) / Math.max(width,height));
   const targetW = Math.max(1, Math.round(width * scale));
   const targetH = Math.max(1, Math.round(height * scale));
 

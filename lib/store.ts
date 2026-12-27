@@ -1,5 +1,5 @@
 import { supabase } from "./supabase";
-import { Product, Sale } from "./types";
+import { PaymentMode, Product, Sale } from "./types";
 import {
   buildSizesStockPayload, getProductDisplayName, mapDbProduct, mapDbSale,
 } from "./inventory";
@@ -74,16 +74,23 @@ export async function removeProduct(p: Product) {
 // Restore stock on a rejected sale, but never overwrite a newer change or
 // assume an ambiguous network response means the sale was rejected.
 async function writeSale(old: Product, next: Product, quantity: number, size: string,
-  price: number, previous?: Sale) {
+  price: number, previous?: Sale, paymentMode?: PaymentMode) {
   const saved = await saveProduct(next);
   const values = { quantity, selling_price: price, total_amount: quantity * price };
   const table = supabase.from("sales");
+  const sale = { ...values, product_id: old.id, product_name: getProductDisplayName(old), article_number: old.article, size };
   const request = previous
     ? (quantity ? table.update(values) : table.delete()).eq("id", previous.id)
         .eq("quantity", previous.quantity).eq("selling_price", previous.price)
-    : table.insert({ ...values, product_id: old.id, product_name: getProductDisplayName(old),
-        article_number: old.article, size });
-  const { data, error, status } = await request.select("id").maybeSingle();
+    : table.insert({ ...sale, ...(paymentMode ? { payment_mode: paymentMode } : {}) });
+  let result = await request.select("id").maybeSingle();
+  // Legacy shops may not have applied the optional payment_mode migration.
+  // Only retry an explicit missing-column rejection, never a transport error.
+  if (!previous && paymentMode && result.error?.code === "PGRST204" && result.error.message.includes("payment_mode")) {
+    result = await supabase.from("sales").insert({ ...sale, product_name: sale.product_name + " · [SM:" + paymentMode + "]" })
+      .select("id").maybeSingle();
+  }
+  const { data, error, status } = result;
   if (!status || status >= 500)
     throw Error("Sale status uncertain. Check Sales and stock before retrying.");
   if (error || !data) {
@@ -121,14 +128,13 @@ export async function commitBatch(lines: Line[], mode: Mode, progress: (remainin
     let saved: Product;
     let group = [first];
     if (mode === "in") {
-      group = pending.filter(l => (l.product.id || identity(l.product)) ===
-        (first.product.id || identity(first.product)));
+      group = pending.filter(l => identity(l.product) === identity(first.product));
       const combined = preview(products, group, mode)[0];
       saved = await saveProduct(combined, group.findLast(l => l.photo)?.photo);
     } else {
       if (!old || next.sellingPrice !== first.product.sellingPrice)
         throw Error("Selling price changed. Remove this pair and scan it again.");
-      saved = await writeSale(old, next, first.quantity, first.size, first.price ?? next.sellingPrice);
+      saved = await writeSale(old, next, first.quantity, first.size, first.price ?? next.sellingPrice, undefined, first.paymentMode);
     }
     products = [saved, ...products.filter(p => p !== old)];
     pending = pending.filter(l => !group.includes(l));

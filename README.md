@@ -1,4 +1,19 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Shoe Mart
+
+## Shop workflow
+
+- **Scan In** reads printed labels. Keep the entire sticker in frame. Check company, article, colour, size and MRP before adding to the pending list. The selling price starts at MRP for a new product. Only Confirm Stock In saves the batch.
+- **Loose +** takes a product photo, model, colour and sticker rate. The size buttons increment counts. Add size accepts values such as 6.5 and XL.
+- **Sell** prepares a draft. Select Cash or UPI and confirm the final price. UPI receipt verification is manual. This app records sales and does not process payments.
+- **Bills & Reports** shows today and rolling 7 and 30 day totals. Custom ranges include both dates. Reports include current stock and device-local expenses. WhatsApp opens a draft for the operator to send.
+
+## Storage and setup
+
+Keep the existing Supabase configuration, products, sales and slippers-photos bucket. The InventoryItem adapter in lib/inventory.ts exposes available sizes as received minus sold. Existing product IDs, size maps and price history remain in place. Box keys use company, article and colour. Loose keys use model and colour. New writes also store groupKey and updatedAt in sizes_stock.meta. The optional supabase-upgrade.sql adds a uniqueness guard for newly keyed rows and a payment_mode column. Before that column exists the app uses a reversible payment suffix in product_name. Old bills without a mode remain unrecorded.
+
+Set NEXT_PUBLIC_REPORT_PHONE in the deployment environment for a default WhatsApp recipient, or enter the recipient in the report sheet. Ten-digit numbers use the India country code. Use HTTPS for live phone cameras. The OCR engine downloads its English recognition data on first use. If GEMINI_API_KEY is configured, incomplete scans may also use server-side vision.
+
+Run `node --test tests/stock.test.mjs` for the in-memory shop tests. Use Try sample sticker for a read-only preview. For manual OCR checks, upload tests/fixtures/sample-box.jpg (Paragon 01, Black, 8, ₹599) and tests/fixtures/check-angle.jpg (Bata 821-4023, Brown, 10, ₹1,299). Cancel each review to leave stock unchanged.
 
 ## Getting Started
 

@@ -1,20 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, LayoutGrid, MessageCircle, ReceiptText, RefreshCw, X } from "lucide-react";
+import { Camera, ArrowDownLeft, ArrowUpRight, LayoutGrid, MessageCircle, ReceiptText, RefreshCw, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { Product, Sale } from "@/lib/types";
 import { commitBatch, readStore, removeProduct, reviseSale, saveProduct } from "@/lib/store";
 import { identity, Line, Mode } from "@/lib/stock";
 import { LedgerView } from "@/components/LedgerView";
+import { LooseEntry } from "@/components/LooseEntry";
 import { Counter } from "@/components/Counter";
 import { ProductEditor } from "@/components/ProductEditor";
 import { SalesHistoryView } from "@/components/SalesHistoryView";
 import { WhatsAppReportSheet } from "@/components/WhatsAppReportSheet";
 
 const tabs = [
-  ["inventory", "Inventory", LayoutGrid], ["in", "Stock In", ArrowDownLeft],
-  ["out", "Stock Out", ArrowUpRight], ["sales", "Sales", ReceiptText],
+  ["inventory", "Stock", LayoutGrid], ["in", "Scan In", ArrowDownLeft],
+  ["loose", "Loose +", Camera], ["out", "Sell", ArrowUpRight], ["sales", "Bills & Reports", ReceiptText],
 ] as const;
 
 export default function Home() {
@@ -151,16 +152,22 @@ export default function Home() {
         <div key={tab} className="enter">
           {tab === "inventory" && <LedgerView products={products} sales={sales} loading={loading || offline}
             onEdit={setEditing} onChange={change} />}
+          {tab === "loose" && <LooseEntry busy={loading || saving || offline}
+            save={async lines => {
+              const ok = await run(() => commitBatch(lines,"in",()=>{}), "Loose item saved · " + lines[0].product.model);
+              if (ok) { setTab("inventory"); window.scrollTo(0,0); }
+              return ok;
+            }}/>}
           {(tab === "in" || tab === "out") && <Counter mode={tab} products={products}
             lines={queues[tab]} setLines={lines => queue(tab, lines)}
             blocked={saving || loading || offline || report} saving={saving}
             confirm={lines => confirmBatch(tab, lines)} onSales={() => change("sales")} />}
           {tab === "sales" && <>
-            <div className="section-heading"><h1>Sales history</h1>
+            <div className="section-heading"><h1>Bills & Reports</h1>
               <input type="search" placeholder="Search sales by article or size" aria-label="Search sales"
                 className="field" value={search} onChange={e => setSearch(e.target.value)}/>
             </div>
-            <SalesHistoryView sales={sales} search={search}
+            <SalesHistoryView onReport={()=>setReport(true)} sales={sales} search={search}
               onUpdateSale={async (sale, qty, price) => { await run(() => reviseSale(products, sale, qty, price), "Sale updated"); }}
               onDeleteSale={async sale => {
                 if (window.confirm("Undo sale of " + sale.article + " and restore " + sale.quantity + " pair(s)?"))
@@ -172,7 +179,7 @@ export default function Home() {
       {editing && <ProductEditor initial={editing} busy={saving} close={() => setEditing(undefined)}
         onSave={async (p, photo) => {
           if (products.some(other => other.id !== p.id && identity(p) === identity(other)))
-            throw Error("This brand and article already exist. Use Stock In to add sizes.");
+            throw Error("This item and colour already exist. Use Scan In or Loose + to add pairs.");
           if (await run(() => saveProduct(p, photo), "Article updated")) setEditing(undefined);
           else throw Error("Save failed. Check your connection or reopen this article.");
         }}

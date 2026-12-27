@@ -1,4 +1,4 @@
-import { ALL_SIZES, ItemType, Product, ProductMeta, QualityTier, Sale } from "./types";
+import { ALL_SIZES, InventoryItem, Product, ProductMeta, QualityTier, Sale } from "./types";
 
 /**
  * Normalize an article/model identifier so "PAR-01", "par 01", and "PAR01"
@@ -25,38 +25,60 @@ export function normalizeBarcode(value: string): string {
 
 export function normalizeSize(raw?: string): string {
   if (!raw) return "";
-  const cleaned = raw.trim().toUpperCase().replace(/^(SIZE|SZ|UK|IND|NO)[.:\s-]*/i, "");
-  if (ALL_SIZES.includes(cleaned)) return cleaned;
-  const numeric = cleaned.match(/^(M[1-5]|K(?:[5-9]|1[0-3])|1[0-4]|[5-9])$/);
-  if (numeric && ALL_SIZES.includes(numeric[1])) return numeric[1];
-  return cleaned;
+  return raw.trim().toUpperCase().replace(/^(?:(?:SIZE|SZ|UK|INDIA|IND|NO)[.:()\/\s-]*)+/, "").replace(/^0+(\d+)$/, "$1");
 }
 
 export function getAvailableForSize(p: Product, size: string): number {
   return Math.max(0, (p.stock[size] || 0) - (p.sold[size] || 0));
 }
 
+export function isSize(size: string) {
+  return /^(?:(?:[1-9]\d?)(?:\.5)?|[A-Z]{1,4}\d{0,2})$/.test(size);
+}
+const sizeOrder = new Intl.Collator("en",{numeric:true});
+export function productSizes(p: Product) {
+  return [...new Set([...ALL_SIZES,...Object.keys(p.stock),...Object.keys(p.sold)])]
+    .filter(isSize).sort(sizeOrder.compare);
+}
+export function normalized(value: string) {
+  return value.normalize("NFKC").trim().replace(/\s+/g," ").toUpperCase();
+}
+export function groupKey(p: Product) {
+  return JSON.stringify(p.itemType === "Loose"
+    ? ["loose",normalized(p.model || p.nickname || p.article),normalized(p.colour)]
+    : ["box",normalized(p.company || p.brand),normalizeArticleKey(p.article),normalized(p.colour)]);
+}
+export function inventoryItem(p: Product): InventoryItem {
+  const loose = p.itemType === "Loose";
+  return {
+    id:p.id, itemType:loose ? "loose" : "box", company:p.company, photoUrl:p.photoUrl,
+    articleNumber:loose ? "" : p.article, customModelName:loose ? p.model || p.nickname || p.article : "",
+    color:p.colour, mrp:p.mrp, updatedAt:p.updatedAt || p.lastScannedAt || p.createdAt,
+    sizes:Object.fromEntries(getActiveSizes(p).map(s => [s,getAvailableForSize(p,s)])),
+  };
+}
+
 export function getProductTotalStock(p: Product): number {
-  return ALL_SIZES.reduce((sum, size) => sum + (p.stock[size] || 0), 0);
+  return productSizes(p).reduce((sum, size) => sum + (p.stock[size] || 0), 0);
 }
 
 export function getProductTotalSold(p: Product): number {
-  return ALL_SIZES.reduce((sum, size) => sum + (p.sold[size] || 0), 0);
+  return productSizes(p).reduce((sum, size) => sum + (p.sold[size] || 0), 0);
 }
 
 export function getProductAvailable(p: Product): number {
-  return ALL_SIZES.reduce(
+  return productSizes(p).reduce(
     (sum, size) => sum + Math.max(0, (p.stock[size] || 0) - (p.sold[size] || 0)),
     0
   );
 }
 
 export function getActiveSizes(p: Product): string[] {
-  return ALL_SIZES.filter((size) => (p.stock[size] || 0) > 0 || (p.sold[size] || 0) > 0);
+  return productSizes(p).filter((size) => (p.stock[size] || 0) > 0 || (p.sold[size] || 0) > 0);
 }
 
 export function getAvailableSizes(p: Product): string[] {
-  return ALL_SIZES.filter((size) => getAvailableForSize(p, size) > 0);
+  return productSizes(p).filter((size) => getAvailableForSize(p, size) > 0);
 }
 
 export function getProductStatus(p: Product): "In Stock" | "Low Stock" | "Out of Stock" {
@@ -72,6 +94,7 @@ export function getProductStatus(p: Product): "In Stock" | "Low Stock" | "Out of
 }
 
 export function getProductDisplayName(p: Product): string {
+  if (p.itemType === "Loose") return p.model || p.nickname || p.article;
   const brand = (p.brand || p.company || "").trim();
   const model = (p.model || "").trim();
   if (!brand) return model || p.article || "Unnamed Footwear";
@@ -91,7 +114,7 @@ export function formatINR(value: number): string {
 /** A code identifies one product. Never guess between multiple brands. */
 export function findMatchingProduct(
   products: Product[],
-  query: { barcode?: string; article?: string; company?: string; brand?: string }
+  query: { colour?: string; barcode?: string; article?: string; company?: string; brand?: string }
 ): Product | undefined {
   const code = normalizeBarcode(query.barcode || "");
   if (code) {
@@ -100,11 +123,12 @@ export function findMatchingProduct(
   }
   const article = normalizeArticleKey(query.article || (/^[a-z0-9-]+$/i.test(code) ? code : ""));
   if (!article) return;
-  const brand = normalizeBrandKey(query.brand || query.company || "");
-  const hits = products.filter(p =>
+  const company = normalized(query.company || query.brand || "");
+  const colour = normalized(query.colour || "");
+  const hits = products.filter(p => p.itemType === "Box" &&
     normalizeArticleKey(p.article) === article &&
-    (!brand || normalizeBrandKey(p.brand || p.company) === brand ||
-      (!query.brand && normalizeBrandKey(p.company) === brand))
+    (!company || normalized(p.company || p.brand) === company) &&
+    (!colour || normalized(p.colour) === colour)
   );
   return hits.length === 1 ? hits[0] : undefined;
 }
@@ -113,21 +137,9 @@ export function findMatchingProduct(
  * Serialize stock, sold, and extended metadata inside the existing `sizes_stock` JSONB
  * column so all new features persist immediately without breaking existing Supabase tables.
  */
-export function buildSizesStockPayload(product: {
-  stock: Record<string, number>;
-  sold: Record<string, number>;
-  nickname?: string;
-  mrp?: number;
-  itemType?: ItemType;
-  qualityTier?: QualityTier;
-  barcodes?: string[];
-  lastScannedAt?: string;
-  boxDetails?: ProductMeta["boxDetails"];
-  barcodeSizes?: Record<string, string>;
-  revision?: string;
-  costs?: ProductMeta['costs'];
-}) {
+export function buildSizesStockPayload(product: Product) {
   const meta: ProductMeta = {
+    updatedAt: new Date().toISOString(), groupKey: groupKey(product),
     nickname: (product.nickname || "").trim(),
     mrp: Number(product.mrp || 0),
     itemType: product.itemType || "Box",
@@ -169,7 +181,8 @@ export function mapDbProduct(row: any): Product {
     mrp: rawMrp,
     sellingPrice,
     nickname: (meta.nickname ?? row?.nickname ?? "") as string,
-    itemType: (meta.itemType ?? row?.item_type ?? "Box") as ItemType,
+    itemType: String(meta.itemType ?? row?.item_type).toLowerCase() === "loose" ? "Loose" : "Box",
+    updatedAt: meta.updatedAt || row.updated_at,
     qualityTier: (meta.qualityTier ?? row?.quality_tier ?? "Company") as QualityTier,
     barcodes: Array.isArray(meta.barcodes) ? meta.barcodes : [],
     stock: sizesData.stock || {},
@@ -187,13 +200,18 @@ export function mapDbProduct(row: any): Product {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function mapDbSale(row: any, productsById?: Map<string, Product>): Sale {
   const matched = row.product_id ? productsById?.get(String(row.product_id)) : undefined;
+  const name = String(row.product_name || matched?.model || "Footwear Item");
+  const suffix = name.match(/ · \[SM:(Cash|UPI)\]$/);
+  const payment = row.payment_mode || suffix?.[1];
   const recorded = matched?.costs?.findLast(c => Date.parse(c.from) <= Date.parse(row.created_at));
   return {
     unitCost: recorded?.value ?? matched?.purchasePrice,
     estimatedCost: !recorded,
     id: String(row.id),
     productId: row.product_id ? String(row.product_id) : undefined,
-    productName: row.product_name || matched?.model || "Footwear Item",
+    productName: suffix ? name.slice(0,-suffix[0].length) : name,
+    photoUrl: matched?.photoUrl, colour: matched?.colour,
+    paymentMode: payment === "Cash" || payment === "UPI" ? payment : undefined,
     article: row.article_number || matched?.article || "",
     nickname: matched?.nickname || "",
     size: String(row.size || ""),

@@ -7,7 +7,7 @@ export const SIZE_GROUPS = {
 export const ALL_SIZES: string[] = [
   ...SIZE_GROUPS.CHILDRENS,
   ...SIZE_GROUPS.KIDS,
-  ...SIZE_GROUPS.ADULT,
+  "1", "2", "3", "4", ...SIZE_GROUPS.ADULT,
 ];
 
 export const FOOTWEAR_CATEGORIES = [
@@ -23,7 +23,23 @@ export const FOOTWEAR_CATEGORIES = [
 export type ItemType = "Box" | "Loose";
 export type QualityTier = "Company" | "Normal";
 
+export type PaymentMode = "Cash" | "UPI";
+export type InventoryItem = {
+  id: string;
+  itemType: "box" | "loose";
+  photoUrl?: string;
+  company: string;
+  articleNumber: string;
+  customModelName: string;
+  color: string;
+  mrp: number;
+  sizes: Record<string, number>;
+  updatedAt?: string;
+};
+
 export type ProductMeta = {
+  updatedAt?: string;
+  groupKey?: string;
   nickname?: string;
   mrp?: number;
   itemType?: ItemType;
@@ -55,6 +71,7 @@ export type Product = {
   sold: Record<string, number>;
   photoUrl?: string;
   createdAt?: string;
+  updatedAt?: string;
   lastScannedAt?: string;
   revision?: string;
   costs?: { from: string; value: number }[];
@@ -63,6 +80,9 @@ export type Product = {
 };
 
 export type Sale = {
+  paymentMode?: PaymentMode;
+  photoUrl?: string;
+  colour?: string;
   id: string;
   productId?: string;
   productName: string;

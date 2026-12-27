@@ -106,7 +106,7 @@ export function CameraScanner({
       setCameraReady(false);
 
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-        const msg = "Camera requires HTTPS on mobile browsers. Use Label photo below instead.";
+        const msg = "Camera requires HTTPS on mobile browsers. Use Upload sticker below instead.";
         setCameraError(msg);
         onError?.(msg);
         return;
@@ -116,8 +116,8 @@ export function CameraScanner({
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: facingMode },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
           },
           audio: false,
         });

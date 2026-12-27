@@ -3,9 +3,12 @@
 import { useState } from "react";
 import { Pencil, Receipt, Trash2, X } from "lucide-react";
 import { formatINR } from "@/lib/inventory";
+import { Thumbnail } from "./Sneaker";
+import { filterSalesForReport, totals } from "@/lib/whatsapp";
 import { Sale } from "@/lib/types";
 
 type SalesHistoryViewProps = {
+  onReport: () => void;
   sales: Sale[];
   search: string;
   onUpdateSale: (sale: Sale, newQty: number, newPrice: number) => Promise<void>;
@@ -13,7 +16,7 @@ type SalesHistoryViewProps = {
 };
 
 export function SalesHistoryView({
-  sales,
+  sales, onReport,
   search,
   onUpdateSale,
   onDeleteSale,
@@ -26,7 +29,7 @@ export function SalesHistoryView({
   const q = search.trim().toLowerCase();
   const filtered = sales.filter((s) => {
     if (!q) return true;
-    return [s.productName, s.article, s.nickname || "", s.size]
+    return [s.productName, s.article, s.nickname || "", s.size, s.paymentMode, s.colour]
       .join(" ")
       .toLowerCase()
       .includes(q);
@@ -55,16 +58,25 @@ export function SalesHistoryView({
 
   return (
     <section className="space-y-3.5">
-      {/* Summary Header */}
+      <div className="revenue-cards">
+        {(["Today","Weekly","Monthly"] as const).map(timeframe=>{
+          const summary = totals(filterSalesForReport(sales,{timeframe,includeSold:true,includePhotos:false,includeStock:false}),[]);
+          return <div className="panel" key={timeframe}>
+            <span>{timeframe}</span><strong>{formatINR(summary.revenue)}</strong>
+            <small>{summary.pairs} pairs · {timeframe === "Today" ? "Today" : timeframe === "Weekly" ? "7 days" : "30 days"}</small>
+          </div>;
+        })}
+      </div>
+      <button className="btn primary" onClick={onReport}>WhatsApp report</button>
       <div className="ledger-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3">
         <div>
           <p className="text-xs font-semibold text-[#60708A]">Sales Ledger</p>
           <p className="tabular-nums text-base font-extrabold text-[#141E36]">
-            {totalUnits} pairs sold · {formatINR(totalRevenue)}
+            {totalUnits} {totalUnits === 1 ? "pair" : "pairs"} sold · {formatINR(totalRevenue)}
           </p>
         </div>
         <span className="rounded-md bg-[#EDF3FF] px-2.5 py-1 text-[11px] font-semibold text-[#3F506E] tabular-nums">
-          {filtered.length} transactions
+          {filtered.length} {filtered.length === 1 ? "transaction" : "transactions"}
         </span>
       </div>
 
@@ -85,7 +97,9 @@ export function SalesHistoryView({
               key={s.id}
               className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[#F5F7FB]/60"
             >
+              <Thumbnail url={s.photoUrl} category="Slippers"/>
               <div className="min-w-0 flex-1">
+                <strong className="pay-tag">{s.paymentMode || "Unrecorded"}</strong>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-mono-code text-xs font-bold text-[#141E36]">
                     {s.article || "—"}
@@ -95,7 +109,7 @@ export function SalesHistoryView({
                   </span>
                   <span className="text-[11px] text-[#60708A]">{s.date}</span>
                 </div>
-                <p className="truncate text-sm font-bold text-[#141E36]">{s.productName}</p>
+                <p className="truncate text-sm font-bold text-[#141E36]">{s.productName} {s.colour}</p>
                 {s.nickname && (
                   <p className="truncate text-[11px] text-[#60708A]">{s.nickname}</p>
                 )}
