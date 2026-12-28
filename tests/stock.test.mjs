@@ -400,3 +400,64 @@ test("Real label OCR transcriptions retain printed fields and ignore metadata",(
     assert.deepEqual([got.company,got.article,got.colour,got.size,got.mrp],[company,article,colour,size,mrp],raw);
   }
 });
+
+test("New shop calibration pack covers each observed label layout with separate verified field masks",()=>{
+  const {calibrationExamples}=load("calibrationExamples");
+  assert.ok(calibrationExamples.length>=40);
+  assert.ok(calibrationExamples.reduce((n,e)=>n+e.fields.length,0)>=140);
+  for(const brand of ["B4U","Paragon","Zengo","Walkline","Ortho Care","Redwood","Indus Gold","Walkaroo","Goodland","Gel-lite","Indus","Today","Florex"])
+    assert.ok(calibrationExamples.some(e=>e.company===brand),brand);
+  for(const e of calibrationExamples) {
+    assert.match(e.frame,/^[0-9a-f]{576}$/);
+    for(const f of e.fields){
+      assert.match(f.mask,/^[0-9a-f]{384}$/);
+      assert.ok(f.bounds.every(n=>n>=0&&n<=1) && f.bounds[0]<f.bounds[2] && f.bounds[1]<f.bounds[3]);
+    }
+    if(e.model==="Cushion")assert.ok(e.fields.every(f=>f.key!=="article"));
+  }
+});
+
+test("Reference matcher verifies a changed size independently, not by the overall layout",()=>{
+  const {signature,matchLabelReferences}=load("labelCalibration");
+  function sample(digit) {
+    const width=180,height=140,data=new Uint8ClampedArray(width*height*4).fill(255);
+    const draw=(x,y,w,h)=>{for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)data.fill(25,(j*width+i)*4,(j*width+i)*4+3);};
+    draw(9,9,160,5);draw(9,125,160,5);draw(9,9,4,120);draw(166,9,3,120);
+    for(let i=0;i<19;i++)draw(20+i*7,104,2,i%3?13:17);
+    for(let x=18;x<150;x+=19)draw(x,19,8,9);
+    for(let y=40;y<95;y+=13)for(let x=75;x<155;x+=13)draw(x,y,6,5);
+    const digits={8:["111","101","111","101","111"],3:["111","001","111","001","111"]};
+    digits[digit].forEach((line,j)=>[...line].forEach((v,i)=>{if(v==="1")draw(25+i*9,42+j*9,9,9)}));
+    return {data,width,height};
+  }
+  const im=sample(8),bounds=[.13,.29,.30,.64];
+  const ref={family:"demo",company:"Example",aspect:im.width/im.height,frame:signature(im,[0,0,1,1],24,24),fields:[{key:"size",value:"8",bounds,mask:signature(im,bounds,24,16)}]};
+  assert.equal(matchLabelReferences(im,[ref])?.result.size,"8");
+  assert.notEqual(matchLabelReferences(sample(3),[ref])?.result.size,"8");
+});
+
+test("Spatial label reader keeps MRP, size and model in their printed columns",()=>{
+  const {spatialLabelFields}=load("labelSpatial");
+  const word=(text,x,y,w=42,h=22)=>({text,confidence:91,bbox:{x0:x,y0:y,x1:x+w,y1:y+h}});
+  const page={blocks:[{paragraphs:[{lines:[{words:[
+    word("SIZE",8,10,40),word("ART",100,10,39),word("6920",160,10,60),
+    word("8",15,46,25,32),word("COL",100,50,38),word("BR",165,50,45),
+    word("MRP",100,91,40),word("4",146,91,13),word("239.00",165,91,75)
+  ]}]}]}]};
+  const fields=spatialLabelFields(page);
+  assert.deepEqual([fields.article,fields.size,fields.colour,fields.mrp],["6920","8","BR",239]);
+});
+
+test("New footwear label transcriptions support literal codes, sizes and colours",()=>{
+  const cases=[
+    ["ZENGO\nART: AURA-01\nCOL: BEIGE\nSIZE: 7\nMRP: 799/-","Zengo","AURA-01","Beige","7",799],
+    ["WALKAROO\nWG5060 BLACK\nSIZE 10 MRP: Rs. 289.00\nBIS 6721","Walkaroo","WG5060","Black","10",289],
+    ["PARAGON SOLEA\n7950L\nSIZE: 6\nRED\nMaximum Retail Price: Rs 199.50","Paragon","7950L","Red","6",199.5],
+    ["TODAY\nART NO: IPAD-21\nCOLOUR: BLUE/SKY\nSIZE: 10\nMRP: 289/-\nManufactured by SAI INTERNATIONAL","Today","IPAD-21","Blue/Sky","10",289],
+    ["GOODLAND\nMRP ART COLOUR\n299/- LEMON PEACH\nSIZE CONTENT ONE PAIR FOOTWEAR\n8 GOODLAND","Goodland","LEMON","Peach","8",299],
+  ];
+  for(const [raw,...want] of cases){
+    const got=parseLabelText(raw);
+    assert.deepEqual([got.company,got.article,got.colour,got.size,got.mrp],want,raw);
+  }
+});

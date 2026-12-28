@@ -143,21 +143,29 @@ export function largeTextBand(canvas:HTMLCanvasElement,bounds:Bounds) {
 }
 export function identifyLayout(text:string,label:ScannedLabel) {
   const t=text.toUpperCase();
-  if(/PARAGON|FARAQON|PRINCESS|CUSHION|PARAG0N/.test(t) && /RETAIL|PARAGON|CUSHION|PRINCESS|BIS/.test(t))return "paragon";
+  if(/\b(?:PRINCESS|CUSHION)\b/.test(t) && /RETAIL|PARAGON|BIS/.test(t))return "paragon";
+  if(/PARAGON|PARAGOL|PARALITE|SOLE\s*A|PARAG0N/.test(t) || label.company==="Paragon")return "paragonwhite";
+  if(label.company==="Walkaroo" || /\bW(?:G|GR|L|C)?[0-9S]{3,7}\b/.test(t) && /(?:SIZE|BIS|MRP|6721)/.test(t))return "walkaroo";
+  if(/ZENGO|AURA-\d|PURA-\d/.test(t) || label.company==="Zengo")return "zengo";
+  if(/\bIPAD-\d+\b/.test(t) || label.company==="Today")return "today";
+  if(/GOODLAND|MRP\s+ART\s*\[?COL|GOANTANP/.test(t))return "goodland";
+  if(/GEL.?LITE|SALONI|BALONI|FINE\s+POLYME/.test(t))return "gellite";
+  if(label.company==="Indus" || /INDUS\s+FOOTPRINT/.test(t))return "indus";
+  if(/FLOREX|GLAM-\d/.test(t))return "florex";
   if((/\bBATA\b|\bBALA INDIA\b|\b(?:87\d|86\d|85\d)\s*[-–—]\s*\d{4}\b/.test(t) || label.company==="Bata") &&
       /PARENT\s+ART|NET\s+(?:SIZE|QUANTITY|UUANTITY)|DEPT\.?\s*PLAN|MRP\s*\/\s*USP/.test(t)) return "bata";
   if(/SINDHE|HEEL\s*TS|FLAT\s*V[S5]/.test(t) || label.company==="Sindhe")return "sindhe";
   if(/RACE\s+IN[DPU][DU]STRIES|N-?WALK-?\d|\bB4U\b/.test(t) || (/\bRACE\b/.test(t)&&/\bFL-\d{2,4}\b/.test(t)))return "b4u";
   if(/ORTHO\s*-?\s*[1I]|ORTHO.?CARE/.test(t) && !/BATA|COMFIT/.test(t))return "ortho";
-  if(/IG\s*-\s*\d{3}/.test(t))return "indusgold";
+  if(/(?:IG|1G|NG)\s*-\s*\d{3}/.test(t) && /MEHANDI|A-?ONE|INDUS/.test(t))return "indusgold";
   if(/R-\d{3}/.test(t)&&/SIZE|MRP/.test(t))return "redwood";
   if(/WALKLINE|WALK\s+LINE/.test(t))return "walkline";
   if(/OROSE|OFM\s*-\s*\d{3}/.test(t))return "orose";
   return "";
 }
 
-export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,psm:typeof PSM,label:ScannedLabel,raw:string,visualModel="") {
-  let layout=visualModel ? "paragon" : identifyLayout(raw,label);
+export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,psm:typeof PSM,label:ScannedLabel,raw:string,visualModel="",calibratedLayout?:string) {
+  let layout=calibratedLayout || (visualModel ? "paragon" : identifyLayout(raw,label));
   // A Sindhe sticker often prints its brand vertically on the left. Some
   // other local brands print all product fields below the factory address.
   if(!layout && canvas.width>canvas.height*1.25){
@@ -168,20 +176,22 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
     const brand=(await worker.recognize(rotated)).data.text.trim();
     if(/S[I1L]NDH[EÉ]|SINDHE|S[I1]NDH/i.test(brand))layout="sindhe";
   }
-  if(!layout && canvas.width/canvas.height>.65 && canvas.width/canvas.height<1.55){
+  if(!layout && canvas.width/canvas.height>.38 && canvas.width/canvas.height<1.55){
     await worker.setParameters({tessedit_pageseg_mode:psm.SINGLE_LINE,tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZ"});
-    const brand=(await worker.recognize(fieldCanvas(canvas,[.15,.48,.98,.73],true))).data.text;
+    const brand=(await worker.recognize(fieldCanvas(canvas,[.08,.45,.98,.78],true))).data.text;
     if(/WALKL[I1L]NE|WALKUNE|WALKLINE|WALKLNE/i.test(brand))layout="walkline";
   }
   if(!layout) return label;
   const result={...label};
+  // Work in the sticker coordinate system, not the camera frame.
+  canvas=rectifyPaper(canvas);
   const diagnostics:string[]=[];
   async function read(bounds:Bounds,filter="",mode:PSM=psm.SINGLE_LINE,contrast=true,custom?:HTMLCanvasElement) {
     await worker.setParameters({tessedit_pageseg_mode:mode,tessedit_char_whitelist:filter,user_defined_dpi:"300"});
     const r=(await worker.recognize(custom || fieldCanvas(canvas,bounds,contrast))).data;
     const text=r.text.trim().replace(/\n+/g," ");
     diagnostics.push(text+" ["+Math.round(r.confidence)+"]");
-    return {text,confidence:r.confidence};
+    return {text,rawText:r.text,confidence:r.confidence};
   }
   function learned(bounds:Bounds,kind:"size"|"price") {
     const {width:w,height:h}=canvas,{data}=canvas.getContext("2d")!.getImageData(0,0,w,h);
@@ -207,7 +217,7 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
   }
   async function size(bounds:Bounds){
     const trained=learned(bounds,"size");
-    if(trained){result.size=String(trained);diagnostics.push("Size "+trained+" (trained digits)");return;}
+    if(trained && (!result.size || result.size===String(trained))){result.size=String(trained);diagnostics.push("Size "+trained+" (trained digits)");return;}
     const w=canvas.width,h=canvas.height,{data}=canvas.getContext("2d")!.getImageData(0,0,w,h);
     const mask=digitMask(data,w,h,bounds,false);
     if(mask) {
@@ -230,7 +240,7 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
   }
   async function price(bounds:Bounds,band=false){
     const trained=learned(bounds,"price");
-    if(trained){result.mrp=result.sellingPrice=trained;diagnostics.push("MRP "+trained+" (trained digits)");return;}
+    if(trained && (!result.mrp || result.mrp===trained)){result.mrp=result.sellingPrice=trained;diagnostics.push("MRP "+trained+" (trained digits)");return;}
     if(band)bounds=largeTextBand(canvas,bounds);
     function value(text:string){
       const clean=text.replace(/^[^0-9]+/,"").replace(/\s/g,"").replace(/\.$/,"");
@@ -259,14 +269,108 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
   }
   async function colour(bounds:Bounds){
     const filter="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz /-";
-    const allowed=/\b(?:FULL PINK|SKY BLUE|BLACK|BLK|BLUE|PINK|GREY|GRAY|TAN|TEN|BROWN|BRN|BEIGE|RED|OLIVE|BRONZ|MEHANDI|CHR|BR|BK|WHITE|NAVY|CREAM|GREEN|CHERRY|PEACH|TAN\/CRM)\b/i;
+    const allowed=/\b(?:BLACK\/ORANGE|BLK\/ORANGE|BLUE\/SKY|BL\/SKY|LHT\/GRY|LHF\/GRY|TAN\/CRM|MOON BLUE|FULL PINK|SKY BLUE|BLACK|BLK|BLUE|PINK|GREY|GRAY|TAN|TEN|BROWN|BRN|BEIGE|RED|OLIVE|BRONZ|MEHANDI|MEHENDI|CHR|BR|BK|WHITE|NAVY|CREAM|GREEN|CHERRY|PEACH|PLUM)\b/i;
     const r=await read(bounds,filter);
     let match=r.text.match(allowed)?.[0];
     if(!match){const next=await read(bounds,filter,psm.SINGLE_WORD,false);match=next.text.match(allowed)?.[0];}
     if(match)result.colour=parseLabelText("Colour: "+match).colour;
     else if(layout==="bata" && /\b[A-Z]{1,3}OWN\b/i.test(r.text))result.colour="Brown";
   }
+  async function top(bounds:Bounds,company:string) {
+    const reading=await read(bounds,"",psm.SPARSE_TEXT,false);
+    const parsed=parseLabelText("Company: "+company+"\n"+reading.rawText);
+    for (const key of ["article","size","colour","mrp"] as const) {
+      if(parsed[key] && !result[key]) Object.assign(result,{[key]:parsed[key]});
+    }
+    if(result.mrp)result.sellingPrice=result.mrp;
+  }
   switch(layout){
+    case "walkaroo": {
+      result.company=result.brand="Walkaroo";
+      // Four printed product fields at the top, above BIS, QR, dates and addresses.
+      await top([.015,.035,.99,.30],"Walkaroo");
+      const code=await read([.02,.035,.57,.18],"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",psm.SINGLE_LINE);
+      const codeValue=code.text.replace(/\s/g,"").replace(/(?<=\d)S|S(?=\d)/g,"5");
+      if(/^W[A-Z]{0,3}\d{3,7}$/.test(codeValue)&&code.confidence>=30)result.article=codeValue;
+      await colour([.59,.045,.98,.18]);
+      await size([.26,.155,.45,.285]);
+      await price([.57,.155,.96,.27]);
+      break;
+    }
+    case "paragonwhite": {
+      result.company=result.brand="Paragon";
+      const wide=canvas.width>canvas.height;
+      await top([.01,.015,.99,wide?.43:.48],"Paragon");
+      if(wide){
+        const code=await read([.30,.025,.73,.23],"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",psm.SINGLE_LINE);
+        const value=code.text.replace(/\s/g,"");
+        if(/^\d{4,6}[A-Z]$/.test(value))result.article=value;
+        const sideCode=await read([.23,.03,.67,.19],"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",psm.SINGLE_LINE);
+        if(/^\d{4,6}[A-Z]$/.test(sideCode.text.replace(/\s/g,""))&&!/^\d{4,6}[A-Z]$/.test(result.article||""))result.article=sideCode.text.replace(/\s/g,"");
+        // The wide white Paragon labels have two variants: size above or below the code.
+        if(!result.size || /^M|^K/.test(result.size))await size([.12,.035,.30,.26]);
+        if(!result.size || /^M|^K/.test(result.size))await size([.18,.105,.32,.26]);
+        if(!result.colour)await colour([.31,.08,.96,.27]);
+        await price([.69,.17,.985,.39]);
+      }else{
+        if(/SOLE\s*A/i.test(raw))result.model="Solea";
+        await article([.115,.14,.64,.30],/^\d{4,6}[A-Z]$/);
+        await size([.74,.15,.96,.33]);
+        await colour([.64,.29,.96,.43]);
+        await price([.12,.29,.64,.43]);
+      }
+      if(result.article&&!/^\d{4,6}[A-Z]$/.test(result.article)&&!/\bART(?:ICLE)?[.: ]/i.test(raw))result.article=undefined;
+      break;
+    }
+    case "zengo":
+      result.company=result.brand="Zengo";
+      await top([.04,.12,.97,.64],"Zengo");
+      await article([.43,.19,.94,.35],/^[A-Z]{2,10}-\d{1,5}$/);
+      await colour([.43,.32,.94,.49]);
+      await size([.075,.30,.33,.55]);
+      await price([.46,.46,.77,.60]);
+      break;
+    case "today":
+      // IPAD is a printed style code, not a category or a factory name.
+      result.company=result.brand="Today";
+      await top([.03,.015,.98,.48],"Today");
+      if(!result.article)await article([.25,.025,.97,.17],/^[A-Z]{2,10}-\d{1,5}$/);
+      if(!result.colour)await colour([.30,.16,.98,.32]);
+      await size([.24,.28,.51,.48]);
+      await price([.58,.29,.98,.49]);
+      break;
+    case "goodland":
+      result.company=result.brand="Goodland";
+      await top([.025,.04,.98,.94],"Goodland");
+      if(!result.article)await article([.31,.20,.68,.50],/^[A-Z0-9-]{3,18}$/);
+      if(!result.colour)await colour([.69,.21,.98,.49]);
+      await size([.04,.64,.29,.96]);
+      await price([.035,.24,.30,.48]);
+      break;
+    case "gellite":
+      result.company=result.brand="Gel-lite";
+      await top([.025,.015,.97,.57],"Gel-lite");
+      await article([.28,.025,.96,.27],/^[A-Z]{3,10}-\d{1,3}$/);
+      await colour([.27,.23,.70,.43]);
+      await size([.72,.22,.97,.55]);
+      await price([.31,.40,.69,.57]);
+      break;
+    case "indus":
+      result.company=result.brand="Indus";
+      await top([.02,.035,.99,.55],"Indus");
+      if(!result.article)await article([.25,.05,.71,.26],/^\d{3,7}$/);
+      if(!result.colour)await colour([.32,.22,.73,.40]);
+      await size([.045,.16,.24,.43]);
+      await price([.35,.36,.73,.54]);
+      break;
+    case "florex":
+      result.company=result.brand="Florex";
+      await top([.02,.04,.99,.95],"Florex");
+      await article([.13,.23,.72,.43],/^[A-Z]{2,10}-\d{1,5}$/);
+      await colour([.22,.43,.72,.67]);
+      await size([.75,.44,.98,.77]);
+      await price([.22,.64,.65,.87]);
+      break;
     case "paragon":
       result.company=result.brand="Paragon";
       if(visualModel==="Princess" || /PRINCESS/i.test(raw))result.model="Princess";
@@ -282,6 +386,7 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
       await size([.79,.49,.99,.68]);
       if(!result.size)await size([.815,.525,.985,.675]);
       await price([.095,.52,.38,.77],true);
+      if(!/\bART(?:ICLE)?[ .:-]*(?:NO[ .:-]*|:)/i.test(raw))result.article=undefined;
       break;
     case "sindhe":
       result.company=result.brand="Sindhe";
@@ -310,7 +415,7 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
         await article([.27,.045,.975,.22],/^N-?WALK-\d{1,3}$/);
         if(result.article?.startsWith("NWALK-"))result.article="N-"+result.article.slice(1);
         await colour([.26,.225,.98,.32]);
-        await price([.35,.31,.91,.385]);
+        await price([.30,.31,.96,.405]);
         // The large 8/42-style print is an explicit UK/EU pair. Reading
         // the whole pair prevents recognition of the slash as a size 1.
         const pair=raw.match(/\b(0?[1-9]|1[0-4])\s*[/|]\s*(3[3-9]|4\d|50)\b/);
@@ -348,7 +453,13 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
       result.company=result.brand="Redwood";
       await article([.14,.15,.61,.37],/^R-\d{3,5}$/);
       await size([.66,.22,.99,.68]);
-      await price([.265,.52,.54,.72]);
+      await price([.22,.49,.52,.73]);
+      if(!result.colour){
+        const strip=fieldCanvas(canvas,[.80,.15,.99,.73]); const rot=canvasOf(strip.height,strip.width),rc=rot.getContext("2d")!;
+        rc.translate(0,rot.height);rc.rotate(-Math.PI/2);rc.drawImage(strip,0,0);
+        const c=await read([0,0,1,1],"ABCDEFGHIJKLMNOPQRSTUVWXYZ",psm.SINGLE_LINE,false,rot);
+        if(/^(TAN|BLACK|BLUE|GREY|BROWN)$/.test(c.text))result.colour=parseLabelText("Colour: "+c.text).colour;
+      }
       break;
     case "walkline":
       result.company=result.brand="Walkline";

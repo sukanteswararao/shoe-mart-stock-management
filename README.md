@@ -57,3 +57,34 @@ The animated Milo assistant and server-side automation are included. See [AUTOMA
 ## Scanner calibration
 
 The current scanner uses the box-sticker layouts and isolated printed digit features learned from the shop's label photos (including Paragon Princess/Cushion, B4U, Bata, Sindhe, Ortho Care, Indus Gold, Orose, Redwood and Walkline). OCR uses paper rectification, focused article/colour/size/price regions, barcode fallback and digit-shape matching. No original shop photographs are included in Git. This is a lightweight calibrated recognition layer, not a retrained general-purpose OCR neural network. Always review values before confirming, particularly when shelf photos crop a sticker, a model has no printed article number, or the QR/print is too small to read. Use Crop to return to the original photo, not just the cropped thumbnail. New label photographs can be added for future calibration.
+
+## Shop sticker recognition calibration (28 December 2026)
+
+The scanner uses local label OCR and barcode decoding. The calibration pack was
+derived from the shop's 17 new box photographs. It contains 41 individual label
+references, 145 separately checked field signatures, and 58 additional printed
+digit examples. The images themselves are not committed. The pack covers
+B4U, Paragon (ParaLite, Solea, Cushion), Zengo, Walkline, Ortho Care,
+Redwood, Indus Gold, Walkaroo, Goodland, Gel-lite, Indus, Today and Florex.
+
+- Fit one complete sticker inside the camera frame; on a shelf photograph
+  select just the intended label in the crop picker.
+- Frame signatures identify known labels; article, colour, size and MRP are
+  only supplied by the calibration pack when their individual field signatures
+  match closely. Changed/unknown fields go through OCR and editable review.
+- General OCR now uses spatial heading/value matching plus brand-layout passes
+  and printed-digit recognition. Factory addresses, dates, certificate numbers,
+  centimetres and non-product codes are excluded.
+- MRP stays separate from selling price and purchase cost. Nothing is added
+  to stock until the user explicitly approves the batch.
+- Cushion labels in the sample photos have a visible model, but no printed
+  article number. Enter the correct shop article yourself instead of using
+  a QR serial as an article.
+
+Validation: 141/145 annotated field signatures matched after resizing the
+calibration crops to 76%, reducing brightness and recompressing JPEG; four
+were rejected rather than filled incorrectly. Twenty selected cropped labels
+were tested through the browser scanner; an original B4U photo was also
+tested through the stock-in upload and editable review. This measures
+calibrated samples, not accuracy on every unseen sticker or physical camera.
+Run regression tests with `node --test tests/stock.test.mjs`.

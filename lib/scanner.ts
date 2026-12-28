@@ -1,6 +1,10 @@
 "use client";
 
 import { checkGrid } from "./gridOcr";
+import { spatialLabelFields } from "./labelSpatial";
+import { matchLabelReferences } from "./labelCalibration";
+import { calibrationExamples } from "./calibrationExamples";
+import { canvasOf, stickerRegions } from "./stickerImage";
 import { rectifyPaper, readFocusedFields, paragonLayout, fieldCanvas, identifyLayout } from "./labelVision";
 import { normalizeSize } from "./inventory";
 import { combineReadings, parseBarcodePayload, parseLabelText, preprocessImageForOcr } from "./labelParser";
@@ -129,11 +133,24 @@ export async function runOnDeviceOcr(
   onProgress?: (pct: number) => void
 ): Promise<ScannedLabel> {
   let visualModel="";
+  let calibrated:ReturnType<typeof matchLabelReferences>;
   const canvas = await preprocessImageForOcr(source,image=>{
-    const rectified=rectifyPaper(image);
-    visualModel=paragonLayout(rectified);
-    return rectified;
+    visualModel=paragonLayout(image);
+    const thumb=canvasOf(image.width* Math.min(1,420/Math.max(image.width,image.height)),image.height* Math.min(1,420/Math.max(image.width,image.height)));
+    const tc=thumb.getContext("2d")!;tc.drawImage(image,0,0,thumb.width,thumb.height);
+    const regions: [number,number,number,number][]=[[0,0,1,1]];
+    const candidates=stickerRegions(tc.getImageData(0,0,thumb.width,thumb.height));
+    for(const r of candidates.filter(r=>r.w*r.h>.40&&r.w*r.h<.97).slice(0,2))regions.push([r.x,r.y,r.x+r.w,r.y+r.h]);
+    calibrated=matchLabelReferences(image.getContext("2d")!.getImageData(0,0,image.width,image.height),calibrationExamples,regions);
+    return image;
   });
+  const known=calibrated?.result;
+  // All four independently verified printed fields make a fast local scan.
+  // No stock is saved here: the editable confirmation step remains required.
+  if(known?.company && known.article && known.size && known.mrp && known.colour) {
+    onProgress?.(100);
+    return {...defaults,...known, sellingPrice:known.mrp,source:"ocr",confidence:"high",rawText:"Matched individually verified printed label fields"};
+  }
   const { createWorker, PSM } = await import("tesseract.js");
   let rejectScan!: (reason: unknown) => void;
   const failed = new Promise<never>((_, reject) => { rejectScan = reject; });
@@ -146,9 +163,15 @@ export async function runOnDeviceOcr(
     for (const layout of [PSM.AUTO, PSM.SPARSE_TEXT, PSM.SINGLE_BLOCK]) {
       onProgress?.(readings.length * 33);
       await Promise.race([worker.setParameters({ tessedit_pageseg_mode: layout, user_defined_dpi: "300" }), failed]);
-      const result = await Promise.race([worker.recognize(canvas, { rotateAuto: layout === PSM.AUTO }), failed]);
+      const result = await Promise.race([worker.recognize(layout===PSM.SINGLE_BLOCK ? rectifyPaper(canvas) : canvas, {}, {blocks:true}), failed]);
       texts.push(result.data.text);
-      readings.push(parseLabelText(result.data.text, defaults));
+      const parsed=parseLabelText(result.data.text, defaults);
+      const spatial=spatialLabelFields(result.data);
+      // Spatial readings contain actual printed heading/value neighbours.
+      // Use them to restore fields that text reading order separated.
+      for(const key of ["article","size","colour","mrp"] as const)if(spatial[key]!==undefined&&!parsed[key])Object.assign(parsed,{[key]:spatial[key]});
+      if(parsed.mrp)parsed.sellingPrice=parsed.mrp;
+      readings.push(parsed);
       if (readings.length === 2 && readings[0].article && readings[0].size && readings[0].mrp &&
           readings[0].article === readings[1].article && readings[0].size === readings[1].size &&
           readings[0].mrp === readings[1].mrp) break;
@@ -157,6 +180,15 @@ export async function runOnDeviceOcr(
     const raw=texts.join("\n");
     const grid=await Promise.race([checkGrid(canvas,worker,PSM,result,raw),failed]).catch(()=>result);
     const focused=await Promise.race([readFocusedFields(canvas,worker,PSM,grid,raw,visualModel),failed]).catch(()=>grid);
+    if(known) {
+      // A partial visual match only supplies verified fields, not values that
+      // were unreadable in this photo.
+      Object.assign(focused,known);
+      if(known.mrp)focused.sellingPrice=known.mrp;
+      if(calibrated?.family==="paragon" && known.model && !/\bART(?:ICLE)?[ .:-]*(?:NO[ .:-]*|:)/i.test(raw))focused.article=undefined;
+      focused.rawText=[focused.rawText,"Verified visual fields: "+Object.keys(known).filter(k=>k!=="company"&&k!=="brand").join(", ")].filter(Boolean).join("\n");
+    }
+    focused.confidence=focused.company&&focused.article&&focused.colour&&focused.size&&focused.mrp?"high":"low";
     // QR/barcodes occupy a different part of each label family. The selected
     // label crop alone may be too small for a whole-image decoder.
     const layout=visualModel?"paragon":identifyLayout(raw,focused);

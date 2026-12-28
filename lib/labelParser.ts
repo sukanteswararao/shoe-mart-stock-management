@@ -12,9 +12,10 @@ const KNOWN_BRANDS: Array<{ name: string; aliases: string[]; tier: QualityTier }
   { name: "Walkline", aliases: ["WALKLINE", "WALK LINE"], tier: "Company" },
   { name: "Redwood", aliases: ["REDWOOD"], tier: "Company" },
   { name: "Florex", aliases: ["FLOREX"], tier: "Company" },
+  { name: "Zengo", aliases: ["ZENGO", "ZEN GO"], tier: "Company" },
   { name: "Orose", aliases: ["OROSE"], tier: "Company" },
   { name: "B4U", aliases: ["B4U"], tier: "Company" },
-  { name: "Paragon", aliases: ["PARAGON", "PAR-", "FARAQON", "PARAG0N"], tier: "Company" },
+  { name: "Paragon", aliases: ["PARAGON", "PAR-", "FARAQON", "PARAG0N", "PARAGOL", "PARALITE", "SOLEA", "SOLE A"], tier: "Company" },
   { name: "Bata", aliases: ["BATA", "COMFIT", "NORTH STAR", "WEINBRENNER", "POWER"], tier: "Company" },
   { name: "Campus", aliases: ["CAMPUS", "CMP-"], tier: "Company" },
   { name: "Walkaroo", aliases: ["WALKAROO", "WLK-", "WALKARO"], tier: "Company" },
@@ -63,6 +64,7 @@ const KNOWN_COLOURS = [
   "CREAM",
   "COFFEE",
   "MEHANDI", "BRONZ", "CHERRY", "CHR", "BR", "BK", "TEN", "FULL PINK", "SKY BLUE",
+  "PLUM", "MOON BLUE", "BLACK/ORANGE", "BLUE/SKY", "BLK/ORANGE", "BL/SKY", "LHT/GRY", "LHF/GRY", "TAN/CRM", "MEHENDI",
   "GOLD",
   "SILVER",
 ];
@@ -74,6 +76,7 @@ const COLOUR_MAP: Record<string, string> = {
   WHT: "White",
   GRN: "Green",
   GRAY: "Grey", TEN:"TEN", CHR: "CHR", BR: "BR", BK: "BK",
+  "BLK/ORANGE":"Black/Orange", "BL/SKY":"Blue/Sky", "LHT/GRY":"LHT/GRY", "LHF/GRY":"LHF/GRY", "TAN/CRM":"Tan/CRM", MEHENDI:"Mehandi",
 };
 
 function titleCase(str: string): string {
@@ -146,8 +149,20 @@ export function parseLabelText(
 
   if (!company && contextBrand) company = KNOWN_BRANDS.find(b=>contextBrand.toUpperCase().startsWith(b.name.toUpperCase()))?.name || "";
   if (!company && lines[0] && /^[a-z][a-z &-]{2,23}$/i.test(lines[0]) && /[a-z]{2,} [a-z]{2,}/i.test(lines[0]) &&
-      !field.test(lines[0]) && !/LADIES|GENTS|KIDS|CONTENT|COMMODITY|FOOTWEAR|QTY|PAIR|SLIPPER|SHOE|SANDAL|TAX|PRODUCT|INDIA/i.test(lines[0]) &&
-      !KNOWN_COLOURS.includes(lines[0].toUpperCase())) company = titleCase(lines[0]);
+      !field.test(lines[0]) && !/LADIES|GENTS|KIDS|CONTENT|COMMODITY|FOOTWEAR|QTY|PAIR|SLIPPER|SHOE|SANDAL|TAX|PRODUCT|INDIA|CARE|OFFICE|CUSTOMER|CERTIFICATION/i.test(lines[0]) &&
+      !KNOWN_COLOURS.includes(lines[0].toUpperCase()) && /^\s*(?:ART|MODEL|STYLE|ITEM)\b/i.test(lines[1]||"")) company=titleCase(lines[0]);
+  // Recognize observed label families without treating a factory or address as brand.
+  const source = original.toUpperCase();
+  if (/\b(?:WALKAROO|VEKESY\s*FOOTCARE|WALKARO[O0]\.IN)\b/.test(source) ||
+      /\bW(?:G|GR|L|C)?[0-9S]{3,7}\b/.test(upper) && /\b(?:SIZE|MRP)\b/.test(upper) && /BIS|6721|COMMODITY/.test(source)) company="Walkaroo";
+  if (/\b(?:SALONI|BALONI)\s*-\s*\d+\b/.test(upper) && /FINE\s+POLYME/i.test(source)) company="Gel-lite";
+  if (/\bCOMFY\s*-\s*P\s*-\s*\d+\b/.test(upper) && /\b(?:SIZE|MRP|COLOUR)\b/.test(upper)) company="Walkline";
+  if (/\b(?:ZENGO|ZEN\s*GO)\b/.test(source) || /\bAURA\s*-\s*\d+\b/.test(upper) && /LAKSHMI\s+FOOTW/i.test(source)) company="Zengo";
+  if (/\bIPAD\s*-\s*\d+\b/.test(upper) && /\b(?:TODAY|SAI INTERNATIONAL)\b/.test(source)) company="Today";
+  if (/\b(?:GOODLAND|GOANTANP)\b/.test(source) || /MRP\s+ART\s*\[?COL(?:OU?R)?\b/.test(upper) && /CONTENT ONE PAIR/i.test(upper)) company="Goodland";
+  if (/\b(?:[1I]G|NG)\s*-\s*\d{3}\b/.test(upper) && /A-?ONE|MEHANDI|INDUS/.test(source)) company="Indus Gold";
+  if (!company && /\bN-?WALK-?\d+\b/.test(upper) && /RACE|B4U/.test(source)) company="B4U";
+  if (!company && /\bR-\d{3}\b/.test(upper) && /\bART\s*NO\b/.test(upper) && /\bSIZE\b/.test(upper)) company="Redwood";
 
   let article = "";
   const articlePatterns = [
@@ -157,19 +172,31 @@ export function parseLabelText(
     /\b(?:STYLE|MODEL|ITEM|PRODUCT|DESIGN|SKU|CAT)\b[.\s:#-]*(?:N[O0]\.?|NUMBER|CODE|ID)?[. :#=\-]*\n?[ ]*([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
     /\bCODE[. :#=\-]+([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
     /^\s*(W[A-Z]{0,3}\d{3,7})\b/m,
-    /\b([A-Z][A-Z0-9]*(?:-[A-Z]{2,9})?-\d{1,6}[A-Z]?)\b/,
+    /^\s*([A-Z][A-Z0-9]*(?:-[A-Z]{1,9})?-\d{1,6}[A-Z]?)\s*(?=\b(?:SIZE|COL(?:OU?R)?|MRP|BLACK|BLUE|GREY|RED|TAN|BEIGE)\b|\n|$)/m,
     /\b((?:PAR|WLK|BAT|CMP|SPX|FLT|VKC|RLX|LIB|ACT)\d{2,7}[A-Z]?)\b/,
   ];
   for (const pattern of articlePatterns) {
     const candidate = upper.match(pattern)?.[1];
-    if (!candidate || candidate.length > 20 || /^(?:TYPE|DATE|LOT|BATCH|IS|BNO)-/.test(candidate) || !/\d/.test(candidate) || /^\d{12,14}$/.test(candidate)) continue;
+    if (!candidate || candidate.length > 20 || /^(?:TYPE|DATE|LOT|BATCH|IS|BNO|HARYANA|KARNATAKA|TELANGANA|BENGALURU|ALURU|DELHI|INDIA|PLOT)-/.test(candidate) || !/\d/.test(candidate) || /^\d{12,14}$/.test(candidate)) continue;
     article = candidate.replace(/\s+/g,"").replace(/[–—]/g,"-");
     break;
   }
 
+  // Brand-specific bare article formats, never QR identifiers or addresses.
+  if (company==="Paragon" && !/\b(?:CUSHION|PRINCESS)\b/.test(upper)) {
+    const printed=upper.match(/\b(\d{4,6}[A-Z])\b/)?.[1];
+    if(printed) article=printed;
+    else if(!/\b(?:ART(?:ICLE)?|MODEL|STYLE)\b/.test(upper)) article="";
+  }
+  if(company==="Walkaroo") {
+    const code=upper.match(/\b(W(?:G|GR|L|C)?[0-9S]{3,7})\b/)?.[1];
+    if(code)article=code.replace(/(?<=\d)S|S(?=\d)/g,"5");
+  }
+  if(company==="Gel-lite") {const code=upper.match(/\b(?:SALONI|BALONI)\s*-\s*(\d{1,3})\b/)?.[1];if(code)article="SALONI-"+code;}
+  if(company==="Indus Gold") {const code=upper.match(/\b(?:IG|1G|NG)\s*-\s*(\d{3})\b/)?.[1];if(code)article="IG-"+code;}
   if (!company && /^W(?:G|GR)?\d{3,7}$/.test(article) && /WALKAROO/i.test(original)) company = "Walkaroo";
   // Horizontal tables may put data under column headings.
-  const table = upper.match(/\bMRP\s+ART(?:ICLE)?\s+COL(?:OU?R)?\s+(\d{2,5})(?:[/. -]+)?\s+([A-Z0-9-]+)\s+([A-Z]+)\b/);
+  const table = upper.match(/\bMRP\s+ART(?:ICLE)?\s+\[?COL(?:OU?R)?\s+(\d{2,5})(?:[/. -]+)?\s*\[?([A-Z0-9-]+)\s+\[?([A-Z]+)\b/);
   if (table) article = table[2];
   if (!article) {
     const named = upper.match(/\bART(?:ICLE)?(?: NO)?[.:# -]+([A-Z]{3,18})(?=\s*(?:\n|$|COL\b|SIZE\b))/)?.[1];
@@ -198,18 +225,21 @@ export function parseLabelText(
     if (separate) size = normalizeSize(separate[1].replace(/^O/,"0"));
   }
 
+  if(!size && company==="B4U") {const pair=upper.match(/\b([1-9]|1[0-4])\s*[/|]\s*(?:3[3-9]|4\d|50)\b/);if(pair)size=pair[1];}
+  if(!size && company==="Goodland") {const g=upper.match(/\bSIZE\b[^\n]*\n\s*(0?[1-9]|1[0-4])\b/);if(g)size=String(Number(g[1]));}
   // Restrict the price to the printed MRP field. Never substitute a date,
   // discount, wholesale price or an unrelated currency amount.
   const priceTag = /\b(?:M[. ]*R[. ]*P(?:\s*\/\s*USP)?|MAX(?:IMUM)?[. \n]+RETAIL[ \n]+PRICE)(?=\b|\d)/;
-  const currency = /(?:\u20b9|\bRS\.?|\bINR)\s*/;
+  const currency = /(?:\u20b9|\u00a3|\u20ac|\bRS\.?|\bINR)\s*/;
   function amount(value: string) {
-    const cleaned = value.replace(/^[ .:=-]*(?:\u20b9|[?₹¥%*]|RS\.?|INR|[ZTRF](?= *\d{3}))/,"")
+    const cleaned = value.replace(/^[ .:=-]*(?:\u20b9|\u00a3|\u20ac|[?₹¥%*]|RS\.?|INR|[ZTRF](?= *\d{3}))/,"")
       .replace(/^[ .:=\-]*(?:\([^)\n]{1,38}\))?[ .:=\-]*\n? */,"")
-      .replace(/^(?:\u20b9|RS\.?|INR|[?])/,"").replace(/^[ .:=\-]*\n? */,"");
+      .replace(/^(?:\u20b9|\u00a3|\u20ac|RS\.?|INR|[?])/,"").replace(/^[ .:=\-]*\n? */,"");
     const match = cleaned.match(/^(\d{1,2}, *\d{3}|\d(?: *\d){1,4})(?: *[.,-] *([0-9O]{1,2}))?(?![A-Z0-9]| *[.,/] *\d| *%| *\d)/);
     if (!match) return;
-    const valueInRs = Number(match[1].replace(/[ ,]/g, "") + "." + (match[2] || "00").replace(/O/g,"0"));
-    if (valueInRs > 0) return valueInRs;
+    const split=match[1].match(/^(\d{2,4}) (\d{2})$/);
+    const valueInRs = split && !match[2] ? Number(split[1]+"."+split[2]) : Number(match[1].replace(/[ ,]/g, "") + "." + (match[2] || "00").replace(/O/g,"0"));
+    if (valueInRs > 0 && valueInRs <= 99999) return valueInRs;
   }
   const tagged = upper.split(priceTag);
   let mrp = tagged.length > 1 ? amount(tagged[1]) : undefined;
@@ -235,6 +265,7 @@ export function parseLabelText(
     }
   }
 
+  if(company==="Paragon" && /\b(?:CUSHION|PRINCESS)\b/.test(upper) && !/\b(?:ART(?:ICLE)?|STYLE)\s*(?:NO\b|:)/.test(upper))article="";
   if (!namedColour && /\bTAN\/CRM\b/.test(upper)) colour = "Tan/CRM";
   const hits = [company, article, size, mrp].filter(Boolean).length;
   const confidence: ScannedLabel["confidence"] =

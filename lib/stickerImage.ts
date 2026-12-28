@@ -89,7 +89,7 @@ export function stickerRegions({data,width:w,height:h}: Pick<ImageData,"data"|"w
 export async function locateStickers(file: Blob) {
   const image = await createImageBitmap(file);
   try {
-    const scale=Math.min(1,680/Math.max(image.width,image.height));
+    const scale=Math.min(1,1200/Math.max(image.width,image.height));
     const canvas=canvasOf(image.width*scale,image.height*scale);
     const ctx=canvas.getContext("2d")!;
     ctx.drawImage(image,0,0,canvas.width,canvas.height);
