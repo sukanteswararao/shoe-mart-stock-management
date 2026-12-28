@@ -15,7 +15,7 @@ import { ProductEditor } from "./ProductEditor";
 import { Thumbnail } from "./Sneaker";
 import "./sticker.css";
 
-type Draft = { product: Product; code: string; size: string; known: boolean; rawText?: string; issue?: string; sticker?: Blob; sample?: boolean; photo?: Blob };
+type Draft = { product: Product; code: string; size: string; known: boolean; rawText?: string; issue?: string; sticker?: Blob; originalSticker?: Blob; sample?: boolean; photo?: Blob };
 
 export function Counter({ mode, products, lines, setLines, blocked, saving, confirm, onSales }: {
   mode: Mode;
@@ -73,7 +73,7 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
 
   }
 
-  function open(product?: Product, code = "", size = "", photo?: Blob, label?: ScannedLabel, issue?: string, sample = false) {
+  function open(product?: Product, code = "", size = "", photo?: Blob, label?: ScannedLabel, issue?: string, sample = false, originalSticker?:Blob) {
     if (sale && !product) {
       fail("No exact match. Search for the article below or receive it in Stock In.");
       return;
@@ -87,10 +87,10 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
       return;
     }
     setWarning("");
-    setDraft({ product: product || newProduct(label), code, size, known: !!product, rawText: label?.rawText, sample, issue, sticker: photo, photo: sale || product || sample ? undefined : photo });
+    setDraft({ product: product || newProduct(label), code, size, known: !!product, rawText: label?.rawText, sample, issue, sticker: photo, originalSticker, photo: sale || product || sample ? undefined : photo });
   }
 
-  async function scan(raw = "", file?: Blob, video?: HTMLVideoElement, sample = false, cropped = false, zoom=1) {
+  async function scan(raw = "", file?: Blob, video?: HTMLVideoElement, sample = false, cropped = false, zoom=1, originalSticker?:Blob) {
     if (lock.current || blocked || conflict || draft || checkout || (picker && !cropped)) return;
     lock.current = true;
     const token = ++scanId.current;
@@ -116,6 +116,7 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
       }
       if (token !== scanId.current) return;
       if (file) {
+        originalSticker ||= file;
         if (!cropped && !sample) {
           setStatus("Finding the sticker…");
           try { file = await isolateSticker(file); }
@@ -157,7 +158,7 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
       if (product && size && !issue && sale && product.barcodeSizes?.[code] === size) {
         await add([{ product, size, code, quantity: 1 }]);
       } else {
-        open(product, code, size, file, label, issue, sample);
+        open(product, code, size, file, label, issue, sample, originalSticker);
       }
     } catch (err) {
       if (token === scanId.current) fail(err instanceof Error ? err.message : "Could not read this box.");
@@ -213,7 +214,7 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
             const [size,quantity] = Object.entries(sizes || {})[0];
             const existing = catalog.find(p=>identity(p)===identity(product));
             const item = existing ? {...existing, mrp:product.mrp, purchasePrice:product.purchasePrice} : {
-              ...newProduct(),company:product.company,brand:product.company,article:product.article,
+              ...newProduct(),company:product.company,brand:product.company,article:product.article,model:product.model,
               colour:product.colour,mrp:product.mrp,purchasePrice:product.purchasePrice,sellingPrice:product.sellingPrice
             };
             await add([{product:item,photo,size,quantity,code:normalizeBarcode(code || ""),price:product.sellingPrice}]);
@@ -314,7 +315,7 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
     </div>
     {picker && <StickerPicker {...picker} cancel={()=>setPicker(undefined)} accept={file=>{
       setPicker(undefined);
-      void scan("",file,undefined,false,true);
+      void scan("",file,undefined,false,true,1,picker.file);
     }}/>}
     {checkout && <Checkout lines={lines} saving={saving} confirm={confirm} close={()=>setCheckout(false)}/>}
     {sale && draft && <ProductEditor initial={draft.product} busy={saving} close={() => setDraft(undefined)} scan={{...draft,mode}}

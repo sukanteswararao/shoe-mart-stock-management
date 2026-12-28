@@ -49,3 +49,11 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Milo Assistant and automatic WhatsApp dispatch
+
+The animated Milo assistant and server-side automation are included. See [AUTOMATION.md](AUTOMATION.md) for database migration, approved message templates, private environment configuration, scheduling, and verification. Automatic WhatsApp delivery is disabled by default until the official sender credentials are installed and tested. Local shop answers need no AI key; optional full conversational AI is available after configuration.
+
+## Scanner calibration
+
+The current scanner uses the box-sticker layouts and isolated printed digit features learned from the shop's label photos (including Paragon Princess/Cushion, B4U, Bata, Sindhe, Ortho Care, Indus Gold, Orose, Redwood and Walkline). OCR uses paper rectification, focused article/colour/size/price regions, barcode fallback and digit-shape matching. No original shop photographs are included in Git. This is a lightweight calibrated recognition layer, not a retrained general-purpose OCR neural network. Always review values before confirming, particularly when shelf photos crop a sticker, a model has no printed article number, or the QR/print is too small to read. Use Crop to return to the original photo, not just the cropped thumbnail. New label photographs can be added for future calibration.

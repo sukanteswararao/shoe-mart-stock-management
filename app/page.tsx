@@ -12,6 +12,7 @@ import { Counter } from "@/components/Counter";
 import { ProductEditor } from "@/components/ProductEditor";
 import { SalesHistoryView } from "@/components/SalesHistoryView";
 import { WhatsAppReportSheet } from "@/components/WhatsAppReportSheet";
+import { ShopAssistant } from "@/components/ShopAssistant";
 
 const tabs = [
   ["inventory", "Stock", LayoutGrid], ["in", "Scan In", ArrowDownLeft],
@@ -189,6 +190,7 @@ export default function Home() {
             await run(() => removeProduct(editing), "Article deleted")) setEditing(undefined);
         }}/>}
       <WhatsAppReportSheet open={report} onClose={() => setReport(false)} products={products} sales={sales}/>
+      <ShopAssistant products={products} sales={sales} ready={!loading && !offline} hidden={!!editing || report || saving} onReport={() => setReport(true)}/>
       {(notice || error) && <div role="status" className={"toast " + (error ? "failed" : "")}>
         {error || notice}<button aria-label="Dismiss" onClick={() => { setNotice(""); setError(""); }}><X size={17}/></button>
       </div>}

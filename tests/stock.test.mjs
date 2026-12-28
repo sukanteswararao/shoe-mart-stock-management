@@ -333,3 +333,70 @@ test("Batch receiving, sales, revision checks and recovery after a rejected sale
     assert.equal(row.stock["8"],10);
   }
 });
+
+test("IST 10 PM rollover and no skipped late-night transactions", () => {
+  const {reportDay,salesRange,istDay,salesInRange}=load("automation");
+  assert.equal(istDay(new Date("2026-12-28T19:00:00Z")),"2026-12-29");
+  assert.equal(reportDay(new Date("2026-12-28T16:29:59Z")),"2026-12-27");
+  assert.equal(reportDay(new Date("2026-12-28T16:30:00Z")),"2026-12-28");
+  const range=salesRange("2026-12-28");
+  assert.deepEqual(range,{start:"2026-12-27T16:30:00.000Z",end:"2026-12-28T16:30:00.000Z"});
+  const sales=[{createdAt:"2026-12-27T22:15:00+05:30"},{createdAt:"2026-12-28T22:00:00+05:30"},{createdAt:"2026-12-27T21:59:59+05:30"}];
+  assert.deepEqual(salesInRange(sales,range.start,range.end),[sales[0]]);
+});
+test("Automation works with exact per-size stock, model counts, and legacy bills", () => {
+  const {lowStock,saleSummary,nightlyJobs}=load("automation");
+  const p={...product,id:"p1",model:"Comfort",stock:{"7":5,"8":2},sold:{"7":3,"8":2}};
+  const p2={...product,id:"p2",model:"Other",stock:{"7":10},sold:{"7":7}};
+  assert.deepEqual(lowStock([p,p2]).map(x=>[x.product.id,x.scope,x.count]),[["p1","model",2],["p1","7",2],["p2","model",3],["p2","7",3]]);
+  const base={productId:"p1",productName:"Comfort",article:"01",createdAt:"2026-12-28T10:00:00Z",price:199,quantity:1};
+  const sales=[{...base,id:"1",orderId:"A",size:"7"},{...base,id:"2",orderId:"A",size:"8"},{...base,id:"3",size:"7",quantity:2}];
+  const summary=saleSummary(sales,[p,p2]);
+  assert.equal(summary.revenue,796);assert.equal(summary.orders,2);assert.equal(summary.pairs,4);assert.equal(summary.legacy,true);
+  assert.equal(summary.items[0].quantity,3);
+  const jobs=nightlyJobs("2026-12-28",sales,[p,p2]);
+  assert.equal(jobs[0].job_key,"daily:2026-12-28");assert.equal(jobs[1].job_key,"daily:2026-12-28:items:1");
+  assert.match(jobs[0].params[2],/legacy/);
+  assert.equal(nightlyJobs("2026-12-28",[],[]).length,1);
+});
+test("Report details paginate instead of truncating items; template parameters have no newlines",()=>{
+  const {splitDetails,cleanParameter}=load("automation");
+  const lines=Array.from({length:100},(_,i)=>"Article "+i+" Size 7 × 2");
+  const pages=splitDetails(lines,100);
+  assert.ok(pages.length>1);
+  assert.ok(pages.every(p=>p.length<=100));
+  assert.deepEqual(pages.join(" | ").split(" | "),lines);
+  assert.equal(cleanParameter("   Blue\n  7\t"),"Blue 7");
+});
+test("Milo's exact article and size answers never mix brands or other models",()=>{
+  const {answerShop}=load("shopAssistant");
+  const items=[{...product,id:"p1",company:"Paragon",article:"01",stock:{"7":2},sold:{}},{...product,id:"p2",company:"Paragon",article:"02",stock:{"7":20},sold:{}},{...product,id:"p3",company:"Bata",brand:"Bata",article:"01",stock:{"7":9},sold:{}}];
+  assert.match(answerShop("Paragon article 01 size 7 stock",items,[]),/^2 available pairs/);
+  assert.match(answerShop("Paragon article 99 size 7",items,[]),/No matching/);
+  assert.match(answerShop("Low stock",items,[]),/2 low-stock/);
+  assert.match(answerShop("what are today's sales?",items,[],new Date("2026-12-28T10:00:00Z")),/Revenue: ₹0/);
+});
+
+test("Calibrated label digit feature set covers all ten printed digits",()=>{
+  const {digitExamples}=load("digitExamples");
+  const {classifyGlyph}=load("digitRecognition");
+  assert.deepEqual([...new Set(digitExamples.map(e=>e.digit))].sort(),["0","1","2","3","4","5","6","7","8","9"]);
+  assert.ok(digitExamples.length>=50);
+  for(const e of digitExamples){
+    assert.match(e.bits,/^[01]{384}$/);
+    const r=classifyGlyph({x:0,y:0,w:e.aspect,h:1,bits:e.bits},digitExamples);
+    assert.equal(r.digit,e.digit);
+  }
+});
+test("Real label OCR transcriptions retain printed fields and ignore metadata",()=>{
+  const cases=[
+    ["BATA\nArticle No: 871 - 7122\nColour: 703 - OLIVE\nSize: 8\nMRP/USP Rs. 399.00", "Bata","871-7122","Olive","8",399],
+    ["SINDHE\nART: HL-011\nCLR: TEN\nMRP: 600/-\nSIZE 10","Sindhe","HL-011","TEN","10",600],
+    ["B4U\nArticle: N-WALK-14\nColour: BLACK\nMRP: 1199.00\nSize: 8/42","B4U","N-WALK-14","Black","8",1199],
+    ["Orose\nART NO: OFM-376\nCOL: BRONZ\nSIZE 6\nMRP: 319.9/-","Orose","OFM-376","Bronz","6",319.9]
+  ];
+  for(const [raw,company,article,colour,size,mrp]of cases){
+    const got=parseLabelText(raw);
+    assert.deepEqual([got.company,got.article,got.colour,got.size,got.mrp],[company,article,colour,size,mrp],raw);
+  }
+});

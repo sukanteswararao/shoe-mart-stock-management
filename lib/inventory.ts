@@ -87,9 +87,9 @@ export function getProductStatus(p: Product): "In Stock" | "Low Stock" | "Out of
   const active = getActiveSizes(p);
   const hasLowSize = active.some((s) => {
     const a = getAvailableForSize(p, s);
-    return a > 0 && a <= 1;
+    return a > 0 && a <= 3;
   });
-  if (avail <= 4 || hasLowSize) return "Low Stock";
+  if (avail <= 3 || hasLowSize) return "Low Stock";
   return "In Stock";
 }
 
@@ -208,6 +208,7 @@ export function mapDbSale(row: any, productsById?: Map<string, Product>): Sale {
     unitCost: recorded?.value ?? matched?.purchasePrice,
     estimatedCost: !recorded,
     id: String(row.id),
+    orderId: row.order_id ? String(row.order_id) : undefined,
     productId: row.product_id ? String(row.product_id) : undefined,
     productName: suffix ? name.slice(0,-suffix[0].length) : name,
     photoUrl: matched?.photoUrl, colour: matched?.colour,

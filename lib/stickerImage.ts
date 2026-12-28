@@ -27,23 +27,33 @@ export async function cropPhoto(file:Blob, box:Region) {
   } finally { image.close(); }
 }
 
+export function yellowPaper(r:number,g:number,b:number) {
+  return r>140 && g>115 && b<g*.69 && r<g*1.23 && g-b>46;
+}
+export function neutralPaper(r:number,g:number,b:number) {
+  const hi=Math.max(r,g,b),lo=Math.min(r,g,b);
+  return lo>102 && hi-lo<43 && g>121 && r>120;
+}
+export function paperColour(r:number,g:number,b:number) {return neutralPaper(r,g,b) || yellowPaper(r,g,b);}
+
 // Find light paper with dark printing. A small closing operation joins regions
 // separated by table rules without joining neighbouring shoe boxes.
 export function stickerRegions({data,width:w,height:h}: Pick<ImageData,"data"|"width"|"height">) {
-  const n=w*h, light=new Uint8Array(n), dark=new Uint8Array(n), mask=new Uint8Array(n);
+  const n=w*h, dark=new Uint8Array(n), boxes:Region[]=[];
+  for(const paper of [neutralPaper,yellowPaper]) {
+  const light=new Uint8Array(n), mask=new Uint8Array(n);
   for(let i=0;i<n;i++) {
     const r=data[i*4],g=data[i*4+1],b=data[i*4+2];
-    const hi=Math.max(r,g,b),lo=Math.min(r,g,b);
-    if (lo>133 && hi-lo<85 && g>156 && r>145) light[i]=1;
-    if (g<116 && r<140 && b<135) dark[i]=1;
+    if (paper(r,g,b)) light[i]=1;
+    if (g<126 && r<155 && b<155) dark[i]=1;
   }
-  const reach=Math.max(1,Math.round(Math.max(w,h)/245));
+  // Join small gaps in printed paper, including the yellow Paragon labels.
+  const reach=Math.max(1,Math.round(Math.max(w,h)/180));
   for(let y=reach;y<h-reach;y++) for(let x=reach;x<w-reach;x++){
     const k=y*w+x;
     mask[k]=light[k] || (light[k-reach] && light[k+reach]) || (light[k-w*reach] && light[k+w*reach]);
   }
   const queue=new Int32Array(n);
-  const boxes:Region[]=[];
   for(let k=0;k<n;k++){
     if (!mask[k]) continue;
     let x1=w,x2=0,y1=h,y2=0,end=1;
@@ -55,20 +65,24 @@ export function stickerRegions({data,width:w,height:h}: Pick<ImageData,"data"|"w
       for(const j of [i-1,i+1,i-w,i+w]) if(mask[j]) {queue[end++]=j;mask[j]=0;}
     }
     const bw=x2-x1+1,bh=y2-y1+1,area=bw*bh;
-    if(area<n*.003 || end<area*.44 || bw/bh<.34 || bw/bh>3.5 || bw<19 || bh<15) continue;
+    if(area<n*.0025 || end<area*.37 || bw/bh<.34 || bw/bh>3.5 || bw<19 || bh<15) continue;
     let ink=0,edges=0;
     for(let y=y1;y<=y2;y++) for(let x=x1;x<=x2;x++) {
       const i=y*w+x;
       ink+=dark[i];
       if(dark[i] && !dark[i-1]) edges++;
     }
-    if(ink<area*.018 || edges<bh*1.7) continue;
+    if(ink<area*.018 || edges<bh*1.5) continue;
     const pad=Math.max(2, Math.round(Math.min(bw,bh)*.025));
     const x=clamp((x1-pad)/w),y=clamp((y1-pad)/h);
     boxes.push({x,y,w:clamp((x2+pad+1)/w)-x,h:clamp((y2+pad+1)/h)-y});
   }
-  boxes.sort((a,b)=>b.w*b.h-a.w*a.h);
-  return boxes.filter((b,i)=>!boxes.slice(0,i).some(a=>b.x+b.w/2>a.x && b.x+b.w/2<a.x+a.w &&
+  }
+  // A connected background covering nearly the full shelf is not a label.
+  const small=boxes.filter(b=>b.w*b.h<.65);
+  const candidates=small.length>1 ? small : boxes;
+  candidates.sort((a,b)=>b.w*b.h-a.w*a.h);
+  return candidates.filter((b,i)=>!candidates.slice(0,i).some(a=>b.x+b.w/2>a.x && b.x+b.w/2<a.x+a.w &&
     b.y+b.h/2>a.y && b.y+b.h/2<a.y+a.h)).slice(0,24);
 }
 
@@ -92,9 +106,10 @@ export async function isolateSticker(file:Blob) {
   const first=boxes[0];
   if(!first) return file;
   const area=first.w*first.h;
-  if(area>.9) return file;
+  if(area>.65) return file;
   if(boxes.length>1 && (area<.14 || boxes[1].w*boxes[1].h>area*.24)) throw new ChooseSticker(boxes);
   if(area<.045) throw new ChooseSticker(boxes);
+  // Keep a little context around the sticker when it is the only one.
   return cropPhoto(file,first);
 }
 

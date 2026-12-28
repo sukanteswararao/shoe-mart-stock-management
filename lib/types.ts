@@ -84,6 +84,7 @@ export type Sale = {
   photoUrl?: string;
   colour?: string;
   id: string;
+  orderId?: string;
   productId?: string;
   productName: string;
   article: string;

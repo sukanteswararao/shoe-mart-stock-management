@@ -2,6 +2,9 @@ import { normalizeSize } from "./inventory";
 import { ItemType, QualityTier, ScannedLabel } from "./types";
 
 const KNOWN_BRANDS: Array<{ name: string; aliases: string[]; tier: QualityTier }> = [
+  { name: "Sindhe", aliases: ["SINDHE", "SINDHE CHAPPALS"], tier: "Company" },
+  { name: "Ortho Care", aliases: ["ORTHO CARE", "ORTHOCARE"], tier: "Company" },
+  { name: "Andaaz", aliases: ["ANDAAZ"], tier: "Company" },
   { name: "Indus Gold", aliases: ["INDUS GOLD", "INDUSGOLD"], tier: "Company" },
   { name: "Indus", aliases: ["INDUS", "BACHAPAN SE PEHNO", "BACHPAN SE PEHNO"], tier: "Company" },
   { name: "Goodland", aliases: ["GOODLAND"], tier: "Company" },
@@ -11,7 +14,7 @@ const KNOWN_BRANDS: Array<{ name: string; aliases: string[]; tier: QualityTier }
   { name: "Florex", aliases: ["FLOREX"], tier: "Company" },
   { name: "Orose", aliases: ["OROSE"], tier: "Company" },
   { name: "B4U", aliases: ["B4U"], tier: "Company" },
-  { name: "Paragon", aliases: ["PARAGON", "PAR-", "PAR "], tier: "Company" },
+  { name: "Paragon", aliases: ["PARAGON", "PAR-", "FARAQON", "PARAG0N"], tier: "Company" },
   { name: "Bata", aliases: ["BATA", "COMFIT", "NORTH STAR", "WEINBRENNER", "POWER"], tier: "Company" },
   { name: "Campus", aliases: ["CAMPUS", "CMP-"], tier: "Company" },
   { name: "Walkaroo", aliases: ["WALKAROO", "WLK-", "WALKARO"], tier: "Company" },
@@ -59,7 +62,7 @@ const KNOWN_COLOURS = [
   "PEACH",
   "CREAM",
   "COFFEE",
-  "MEHANDI", "BRONZ", "CHERRY", "CHR", "BR", "BK",
+  "MEHANDI", "BRONZ", "CHERRY", "CHR", "BR", "BK", "TEN", "FULL PINK", "SKY BLUE",
   "GOLD",
   "SILVER",
 ];
@@ -70,7 +73,7 @@ const COLOUR_MAP: Record<string, string> = {
   BLU: "Blue",
   WHT: "White",
   GRN: "Green",
-  GRAY: "Grey", CHR: "CHR", BR: "BR", BK: "BK",
+  GRAY: "Grey", TEN:"TEN", CHR: "CHR", BR: "BR", BK: "BK",
 };
 
 function titleCase(str: string): string {
@@ -91,7 +94,7 @@ export function parseLabelText(
   const original = (rawText || "").replace(/\r/g,"").replace(/[|¦]/g," ").replace(/[–—]/g,"-");
   // A brand can be printed in the marketing line. Use only a known brand,
   // never the factory, contact or address as the shop's company.
-  const contextBrand = original.match(/\b(?:INDUS\s+FOOTPRINT|INDUSSHOESINDIA|WALKAROO\s+INTERNATIONAL|WALKAROO\.IN)\b/i)?.[0];
+  const contextBrand = original.match(/\b(?:INDUS\s+FOOTPRINT|INDUSSHOESINDIA|WALKAROO\s+INTERNATIONAL|WALKAROO\.IN|BATA\s+INDIA|PARAGON\s+POLYMER|SINDHE\s+CHAPPALS)\b/i)?.[0];
   const field = /\b(?:BRAND|COMPANY|ART(?:ICLE)?|MODEL|STYLE|S[I1]ZE|SZ|UK|COL(?:OU?R)?|CLR|M[. ]*R[. ]*P|MAXIMUM RETAIL PRICE)\b/i;
   const metadata = /\b(?:MANUFACTURED|MANUFACTURER|MARKETED|FACTORY|REGD|OFFICE|CUSTOMER CARE|ADDRESS|PACKED BY|MFG|MFD|MADE IN|PINCODE|GSTIN|TALUK|DISTRICT|ROAD|INDUSTRIAL|EMAIL|PHONE|PLOT NO)\b/i;
   let inAddress = false;
@@ -141,24 +144,26 @@ export function parseLabelText(
   const printedBrand = upper.match(/\b(?:BRAND|COMPANY)(?: NAME)?[. :\-]+([A-Z][A-Z &]{1,26}?)(?=\s+(?:ART|SIZE|MODEL|COL\b|MRP)|[^A-Z &]|$)/)?.[1];
   if (printedBrand) company = titleCase(printedBrand.trim());
 
-  if (!company && contextBrand) company = /^INDUS/i.test(contextBrand) ? "Indus" : "Walkaroo";
-  if (!company && lines[0] && /^[a-z][a-z &-]{2,23}$/i.test(lines[0]) &&
+  if (!company && contextBrand) company = KNOWN_BRANDS.find(b=>contextBrand.toUpperCase().startsWith(b.name.toUpperCase()))?.name || "";
+  if (!company && lines[0] && /^[a-z][a-z &-]{2,23}$/i.test(lines[0]) && /[a-z]{2,} [a-z]{2,}/i.test(lines[0]) &&
       !field.test(lines[0]) && !/LADIES|GENTS|KIDS|CONTENT|COMMODITY|FOOTWEAR|QTY|PAIR|SLIPPER|SHOE|SANDAL|TAX|PRODUCT|INDIA/i.test(lines[0]) &&
       !KNOWN_COLOURS.includes(lines[0].toUpperCase())) company = titleCase(lines[0]);
 
   let article = "";
   const articlePatterns = [
-    /\bART(?:[I1]CLE)?[. :#-]*(?:N[O0]\.?|NUMBER|CODE|ID)?[. :#=\-]*\n? *([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
+    // Bata prints a parent code and a full seven-digit article, often split by OCR.
+    /\b((?:87\d|86\d|85\d)\s*[-–—]\s*\d{4})\b/,
+    /\bART(?:[I1]CLE)?[. :#-]*(?:N[O0]\.?|NUMBER|CODE|ID)?[. :#=\-]*\n? *([A-Z0-9]+(?: *[-/] *[A-Z0-9]+)*)\b/,
     /\b(?:STYLE|MODEL|ITEM|PRODUCT|DESIGN|SKU|CAT)\b[.\s:#-]*(?:N[O0]\.?|NUMBER|CODE|ID)?[. :#=\-]*\n?[ ]*([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
     /\bCODE[. :#=\-]+([A-Z0-9]+(?:[-/][A-Z0-9]+)*)\b/,
     /^\s*(W[A-Z]{0,3}\d{3,7})\b/m,
-    /\b([A-Z]{2,9}-\d{2,6}[A-Z]?)\b/,
+    /\b([A-Z][A-Z0-9]*(?:-[A-Z]{2,9})?-\d{1,6}[A-Z]?)\b/,
     /\b((?:PAR|WLK|BAT|CMP|SPX|FLT|VKC|RLX|LIB|ACT)\d{2,7}[A-Z]?)\b/,
   ];
   for (const pattern of articlePatterns) {
     const candidate = upper.match(pattern)?.[1];
     if (!candidate || candidate.length > 20 || /^(?:TYPE|DATE|LOT|BATCH|IS|BNO)-/.test(candidate) || !/\d/.test(candidate) || /^\d{12,14}$/.test(candidate)) continue;
-    article = candidate;
+    article = candidate.replace(/\s+/g,"").replace(/[–—]/g,"-");
     break;
   }
 
@@ -168,12 +173,12 @@ export function parseLabelText(
   if (table) article = table[2];
   if (!article) {
     const named = upper.match(/\bART(?:ICLE)?(?: NO)?[.:# -]+([A-Z]{3,18})(?=\s*(?:\n|$|COL\b|SIZE\b))/)?.[1];
-    if (named && !/^(?:SIZE|COLOUR|COLOR|COL|CODE|MRP|LADIES|FOOTWEAR)$/.test(named)) article = named;
+    if (named && !/^(?:NAME|NUMBER|SIZE|COLOUR|COLOR|COL|CODE|MRP|LADIES|FOOTWEAR)$/.test(named)) article = named;
   }
 
   let size = "";
   for (const pattern of [
-    /\b(?:S[I1]ZE|SZ)(?=\b|\d)[ .:#()=\-]*(?:NO[. :]*)?(?:(?:UK|IND(?:IA)?)(?:\s*\/\s*(?:UK|IND(?:IA)?))?)?[ .:#()=\-]*\n? *(M[1-5]|K(?:[5-9]|1[0-3])|[0O]?[1-9]|1[0-4]|S)\b(?![.,]\d)/,
+    /\b(?:S[I1]ZE|SZ)(?=\b|\d)[ .:#()=\-]*(?:NO[. :]*)?(?:(?:UK|IND(?:IA)?)(?:\s*\/\s*(?:UK|IND(?:IA)?))?)?[ .:#()=\-]*\n? *(M[1-5]|K(?:[5-9]|1[0-3])|[0O]?[1-9]|1[0-4]|S)\b(?![.,]\d)(?!\s*(?:CM|MM)\b)/,
     /\b(?:UK|IND(?:IA)?)\b[ .:#()=\-]*([0O]?[1-9]|1[0-4])\b(?![.,]\d)/,
     /\b(M[1-5]|K(?:[5-9]|1[0-3]))\b/,
   ]) {
@@ -195,13 +200,13 @@ export function parseLabelText(
 
   // Restrict the price to the printed MRP field. Never substitute a date,
   // discount, wholesale price or an unrelated currency amount.
-  const priceTag = /\b(?:M[. ]*R[. ]*P|MAX(?:IMUM)?[. ]+RETAIL +PRICE)(?=\b|\d)/;
+  const priceTag = /\b(?:M[. ]*R[. ]*P(?:\s*\/\s*USP)?|MAX(?:IMUM)?[. \n]+RETAIL[ \n]+PRICE)(?=\b|\d)/;
   const currency = /(?:\u20b9|\bRS\.?|\bINR)\s*/;
   function amount(value: string) {
     const cleaned = value.replace(/^[ .:=-]*(?:\u20b9|[?₹¥%*]|RS\.?|INR|[ZTRF](?= *\d{3}))/,"")
       .replace(/^[ .:=\-]*(?:\([^)\n]{1,38}\))?[ .:=\-]*\n? */,"")
       .replace(/^(?:\u20b9|RS\.?|INR|[?])/,"").replace(/^[ .:=\-]*\n? */,"");
-    const match = cleaned.match(/^(\d{1,2}, *\d{3}|\d(?: *\d){1,4})(?: *\. *([0-9O]{1,2}))?(?![A-Z0-9]| *[.,/] *\d| *%| *\d)/);
+    const match = cleaned.match(/^(\d{1,2}, *\d{3}|\d(?: *\d){1,4})(?: *[.,-] *([0-9O]{1,2}))?(?![A-Z0-9]| *[.,/] *\d| *%| *\d)/);
     if (!match) return;
     const valueInRs = Number(match[1].replace(/[ ,]/g, "") + "." + (match[2] || "00").replace(/O/g,"0"));
     if (valueInRs > 0) return valueInRs;
@@ -219,10 +224,10 @@ export function parseLabelText(
     if (prices.length === 1) mrp = amount(prices[0].slice(prices[0].search(currency)));
   }
   // 5. Detect Colour
-  const namedColour = table?.[3] || upper.match(/\b(?:COL(?:OU?R)?|CLR)[. :#=\-]*\n? *((?:(?:MOON|DARK|LIGHT|NAVY|SKY) )?[A-Z]{2,14}(?:\/[A-Z]{2,10})?)\b/)?.[1];
+  const namedColour = table?.[3] || upper.match(/\b(?:COL(?:OU?R)?|CLR)[. :#=\-]*\n? *(?:\d{2,4}\s*[-–—]\s*)?((?:(?:MOON|DARK|LIGHT|NAVY|SKY|FULL) )?[A-Z]{2,14}(?:\/[A-Z]{2,10})?)\b/)?.[1];
   let colour = namedColour && !/^(SIZE|MRP|ART|ARTICLE|PACKED|MODEL|PRICE)$/.test(namedColour)
     ? COLOUR_MAP[namedColour] || titleCase(namedColour) : "";
-  for (const col of KNOWN_COLOURS) {
+  for (const col of [...KNOWN_COLOURS].sort((a,b)=>b.length-a.length)) {
     const regex = new RegExp(`\\b${col}\\b`, "i");
     if (!colour && regex.test(upper)) {
       colour = COLOUR_MAP[col] || titleCase(col);
@@ -346,7 +351,8 @@ export function parseBarcodePayload(
  * Preprocess an image/video frame into a high-contrast grayscale canvas for sharper OCR on glossy shoe boxes.
  */
 export async function preprocessImageForOcr(
-  source: HTMLVideoElement | HTMLImageElement | File | Blob
+  source: HTMLVideoElement | HTMLImageElement | File | Blob,
+  transform?: (image:HTMLCanvasElement)=>HTMLCanvasElement
 ): Promise<HTMLCanvasElement> {
   let width = 0;
   let height = 0;
@@ -374,16 +380,14 @@ export async function preprocessImageForOcr(
   const targetW = Math.max(1, Math.round(width * scale));
   const targetH = Math.max(1, Math.round(height * scale));
 
-  const canvas = document.createElement("canvas");
-  canvas.width = targetW;
-  canvas.height = targetH;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return canvas;
-
-  drawFn(ctx, targetW, targetH);
-
+  const original = document.createElement("canvas");
+  original.width = targetW;
+  original.height = targetH;
+  drawFn(original.getContext("2d")!, targetW, targetH);
+  const canvas=transform ? transform(original) : original;
+  const ctx=canvas.getContext("2d")!;
   // Subtle grayscale + contrast boost for printed labels
-  const imgData = ctx.getImageData(0, 0, targetW, targetH);
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const d = imgData.data;
   const contrast = 1.35;
   const intercept = 128 * (1 - contrast);

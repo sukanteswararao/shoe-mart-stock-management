@@ -16,7 +16,7 @@ export function ProductEditor({ initial, busy, close, onSave, onDelete, scan }: 
   close: () => void;
   onSave: (product: Product, photo?: Blob, sizes?: Record<string, number>, code?: string) => Promise<void>;
   onDelete?: () => void;
-  scan?: { mode: Mode; code: string; size: string; photo?: Blob; known: boolean; rawText?: string; sample?: boolean; issue?: string; sticker?: Blob };
+  scan?: { mode: Mode; code: string; size: string; photo?: Blob; known: boolean; rawText?: string; sample?: boolean; issue?: string; sticker?: Blob; originalSticker?: Blob };
 }) {
   const inline = scan?.mode === "in";
   const Surface = inline ? "section" : "dialog";
@@ -39,6 +39,7 @@ export function ProductEditor({ initial, busy, close, onSave, onDelete, scan }: 
   const [text, setText] = useState(scan?.rawText);
   const [issue, setIssue] = useState(scan?.issue);
   const [sticker, setSticker] = useState(scan?.sticker);
+  const [originalSticker,setOriginalSticker]=useState(scan?.originalSticker || scan?.sticker);
   const [stickerUrl, setStickerUrl] = useState("");
   const touched = useRef(new Set<string>());
   const sale = scan?.mode === "out";
@@ -74,6 +75,7 @@ export function ProductEditor({ initial, busy, close, onSave, onDelete, scan }: 
     if (!file) return;
     if(!scan) return setPhoto(file);
     if (reading) return;
+    setOriginalSticker(file);
     setReading("Finding sticker…");
     try { await readPhoto(await isolateSticker(file)); }
     catch(error) {
@@ -202,7 +204,7 @@ export function ProductEditor({ initial, busy, close, onSave, onDelete, scan }: 
           </label>
           <label className="link">Gallery<input className="sr-only" type="file" accept="image/*"
             disabled={!!reading} onChange={choosePhoto}/></label>
-          {sticker && inline && <button type="button" className="link" disabled={!!reading} onClick={()=>setPicker({file:sticker,regions:[]})}>Crop</button>}
+          {sticker && inline && <button type="button" className="link" disabled={!!reading} onClick={()=>setPicker({file:originalSticker || sticker,regions:[]})}>Crop</button>}
           {photo && inline && <label className="toggle"><input type="checkbox" checked={storePhoto} onChange={e=>setStorePhoto(e.target.checked)}/> Save photo</label>}
           {photo && !inline && <button type="button" aria-label="Discard photo" className="icon" disabled={!!reading} onClick={() => setPhoto(undefined)}><X size={15}/></button>}
         </div>}
@@ -210,7 +212,7 @@ export function ProductEditor({ initial, busy, close, onSave, onDelete, scan }: 
         <fieldset className="form-grid" disabled={!!reading || scan?.sample}>
           {!sale && (product.itemType === "Loose"
             ? field("model","Model name")
-            : <>{field("company","Company *")}{field("article","Article number *")}</>)}
+            : <>{field("company","Company *")}{field("article","Article number *")}{inline && field("model","Model name (optional)")}</>)}
           {scan && <label>Size *
             <select className="field" required value={size} onChange={e => { touched.current.add("size"); setSize(e.target.value); }}>
               <option value="">Select size</option>

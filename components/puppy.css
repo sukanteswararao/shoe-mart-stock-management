@@ -1,0 +1,53 @@
+/* Milo is a small hand-animated puppy, with no image, animation or AI download. */
+.milo-lane{position:fixed;right:20px;bottom:15px;width:145px;height:96px;z-index:36;pointer-events:none}
+.milo-launch{position:absolute;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;gap:4px;pointer-events:auto;border:0;background:transparent;min-width:108px;min-height:80px}
+.milo-bubble{border-radius:30px;background:#182c34;color:white;font-size:12px;font-weight:800;padding:9px 13px;display:flex;align-items:center;gap:6px;box-shadow:0 4px 15px #132b3a25;white-space:nowrap}
+.milo-bubble svg{color:#f4c570}.milo-bubble b{background:#f6dec0;color:#6e4220;border-radius:20px;padding:1px 5px;font-size:10px}
+.milo-dog{display:block;position:relative;width:97px;height:62px;isolation:isolate;transform-origin:50% 90%}
+.milo-shadow{position:absolute;left:12px;bottom:1px;width:71px;height:9px;background:#39545925;border-radius:50%;filter:blur(1px)}
+.milo-body{position:absolute;width:55px;height:30px;left:18px;top:24px;background:linear-gradient(145deg,#f6c797,#b87642);border-radius:45% 47% 38% 42%;z-index:1;box-shadow:inset -4px -3px 5px #a75f3b35}
+.milo-tail{position:absolute;width:24px;height:9px;border-radius:80% 80% 40% 40%;background:#b77a44;left:5px;top:26px;transform:rotate(35deg);transform-origin:100% 80%;animation:milo-wag .5s ease-in-out infinite alternate}
+.milo-leg{position:absolute;width:10px;height:23px;background:#dca673;top:38px;border-radius:7px 7px 4px 4px;transform-origin:50% 12%;box-shadow:inset 0 -5px 0 #f8e7cf;z-index:2}
+.leg1{left:25px}.leg2{left:34px;background:#b67c49;z-index:0}.leg3{left:58px}.leg4{left:64px;background:#b67c49;z-index:0}
+.milo-head{position:absolute;left:53px;top:8px;width:34px;height:37px;background:radial-gradient(circle at 72% 35%,#f3d3ad,#de9d61 75%);border-radius:48% 49% 43% 45%;z-index:3}
+.milo-ear{position:absolute;left:-4px;top:1px;width:15px;height:26px;background:linear-gradient(#986037,#714021);transform:rotate(13deg);border-radius:55% 45% 56% 62%;box-shadow:inset 2px 0 4px #d09166}
+.milo-eye{position:absolute;right:6px;top:11px;width:5px;height:6px;background:#33251d;border-radius:55%;box-shadow:inset 1px 1px 0 #fff;animation:milo-blink 5s infinite}
+.milo-muzzle{position:absolute;right:-8px;top:18px;width:20px;height:15px;background:#f9e5c8;border-radius:50% 65% 65% 49%;transform:rotate(-8deg)}
+.milo-nose{position:absolute;right:-9px;top:18px;width:8px;height:6px;border-radius:70% 60% 55% 60%;background:#3b2a23}
+.milo-collar{position:absolute;width:25px;height:5px;background:#27878c;bottom:0;left:1px;transform:rotate(-21deg);border-radius:3px}
+.milo-tag{position:absolute;width:7px;height:8px;border-radius:50%;background:#e9ac3d;bottom:-5px;left:17px;border:1px solid #a87020}
+.walking .leg1,.walking .leg4{animation:milo-step .55s ease-in-out infinite alternate}.walking .leg2,.walking .leg3{animation:milo-step .55s ease-in-out infinite alternate-reverse}
+.walking{animation:milo-bob .55s ease-in-out infinite alternate}
+.roaming{animation:milo-roam 30s ease-in-out infinite}
+@keyframes milo-step{from{transform:rotate(-24deg)}to{transform:rotate(24deg)}}
+@keyframes milo-wag{from{transform:rotate(13deg)}to{transform:rotate(55deg)}}
+@keyframes milo-bob{from{transform:translateY(0)}to{transform:translateY(-3px)}}
+@keyframes milo-blink{0%,44%,49%,100%{transform:scaleY(1)}46%{transform:scaleY(.12)}}
+@keyframes milo-roam{0%,64%,100%{transform:translateX(0)}78%{transform:translateX(calc(-100vw + 178px))}89%{transform:translateX(calc(-100vw + 178px))}}
+.milo-panel{position:fixed;z-index:45;right:22px;bottom:26px;width:min(402px,calc(100vw - 24px));height:min(650px,calc(100dvh - 95px));display:flex;flex-direction:column;overflow:hidden;border-radius:23px;background:#fff;box-shadow:0 20px 72px #142c4338;border:1px solid #d9e3e2;color:#183339;animation:enter .25s ease}
+.milo-header{display:flex;align-items:center;gap:12px;background:#eff7f3;padding:13px 16px;border-bottom:1px solid #dce9e1;flex-shrink:0}
+.milo-avatar{width:50px;height:50px;display:grid;place-items:center;border-radius:50%;background:#f9e8d6;overflow:hidden;flex-shrink:0}
+.milo-avatar .milo-dog{transform:scale(.64);margin-left:-42px;margin-top:-3px}
+.milo-header strong{font-size:18px;letter-spacing:-.04em}.milo-header small{display:flex;gap:6px;align-items:center;font-size:11px;color:#54746c;margin-top:2px}
+.milo-header small i{width:7px;height:7px;background:#b7bebf;border-radius:50%}.milo-header small i.connected{background:#269a75}
+.milo-head-actions{display:flex;gap:3px;margin-left:auto}.milo-head-actions button{width:44px;height:44px;display:grid;place-items:center;color:#42685e;border-radius:12px}.milo-head-actions button:hover{background:#dcece5}
+.milo-log{padding:17px 16px;flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin}
+.milo-welcome{text-align:center}.milo-wave{width:106px;height:80px;background:#fff4e6;border-radius:45%;margin:5px auto 13px;display:grid;place-items:center}.milo-welcome h2{font-size:24px;letter-spacing:-.04em}.milo-welcome>p{color:#658079;margin:5px 0 18px;font-size:13px}
+.milo-mini-stats{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:15px;text-align:left}.milo-mini-stats button{padding:12px 13px;background:#eff7f3;border-radius:13px;text-align:left;border:1px solid #dfebe6}.milo-mini-stats button:nth-child(2){background:#fff4e4;border-color:#f4e6d0}.milo-mini-stats small{display:block;font-size:11px;color:#53716b}.milo-mini-stats strong{display:block;font-size:22px;line-height:1.4;color:#23453d}
+.milo-prompts{display:grid;gap:7px}.milo-prompts button{display:flex;align-items:center;text-align:left;min-height:44px;border:1px solid #e0e8e3;border-radius:11px;padding:10px 11px;gap:9px;color:#35665a;font-weight:700;font-size:13px}.milo-prompts button svg:last-child{margin-left:auto;color:#90a39e}
+.milo-message{padding:12px 14px;border-radius:15px;margin:12px 0;max-width:95%;position:relative;background:#eff6f3}.milo-message.user{margin-left:auto;background:#183f36;color:#fff;width:fit-content}.milo-message>span{font-size:10px;font-weight:800;color:#769087;display:block;margin-bottom:6px}.milo-message.user>span{color:#c5e7d8}.milo-message p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.65}.milo-copy{display:grid;place-items:center;width:44px;height:44px;margin:-2px -5px -8px auto;color:#52776b}
+.milo-input{display:flex;padding:8px;margin:0 12px 4px;border:1px solid #ccddd6;border-radius:16px;gap:8px;flex-shrink:0}.milo-input input{flex:1;min-width:0;padding:5px 9px;outline:none;font-size:14px;background:white;border-radius:9px}.milo-input button{width:44px;height:44px;display:grid;place-items:center;background:#245d4c;color:#fff;border-radius:12px}
+.milo-footer{font-size:10px;color:#78908a;text-align:center;margin:3px 0 10px}.milo-quick{display:flex;gap:7px;padding:0 12px 7px;overflow:auto;flex-shrink:0}.milo-quick button{white-space:nowrap;border:1px solid #dbe7e1;border-radius:30px;padding:9px 11px;min-height:44px;font-size:11px;font-weight:700;color:#3b6b59}
+.milo-setup{overflow:auto;padding:18px;min-height:0;flex:1}.milo-back{display:flex;align-items:center;gap:5px;color:#497469;font-size:12px;font-weight:700;min-height:44px;margin:-10px 0 6px}.milo-setup h2{font-size:22px;margin-bottom:12px}.milo-connection{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-bottom:18px}.milo-pill{font-size:11px;font-weight:800;padding:5px 10px;border-radius:20px}.milo-pill.amber{color:#9f621b;background:#fff0d5}.milo-pill.green{color:#17664c;background:#d9f4e7}.milo-connection small{font-size:12px;color:#69837a}.milo-schedule{display:flex;align-items:center;gap:12px;padding:14px;border:1px solid #dfebe5;border-radius:13px;margin-bottom:10px;color:#366d5e;background:#f4f9f6}.milo-schedule b{color:#23473e;font-size:14px}.milo-schedule p{color:#66857a;font-size:12px}.milo-setup-note{display:flex;align-items:flex-start;gap:8px;color:#6f624e;background:#fff9eb;padding:11px;border-radius:12px;font-size:12px;margin:12px 0}.milo-setup-note svg{flex-shrink:0;margin-top:2px}.milo-wide{display:flex;align-items:center;gap:8px;justify-content:center;width:100%;min-height:46px;background:#255f4e;color:white;border-radius:12px;font-size:12px;font-weight:700;padding:10px}.milo-wide.subtle{background:#eef6f1;color:#346956;margin-top:12px}.milo-motion{display:flex;align-items:center;min-height:48px;gap:10px;padding:7px 3px;font-size:13px;color:#476b61}.milo-motion span{flex:1}.milo-motion input{width:20px;height:20px;accent-color:#25614e}
+@media(max-width:875px){.milo-lane{bottom:calc(79px + env(safe-area-inset-bottom));right:8px}.milo-panel{right:12px;bottom:calc(78px + env(safe-area-inset-bottom));height:min(650px,calc(100dvh - 150px))}}
+@media(prefers-reduced-motion:reduce){.milo-lane,.milo-dog,.milo-dog *{animation:none!important}.milo-panel{animation:none}}
+.milo-ai{margin-top:12px;padding:13px;background:#f3f8f6;border:1px solid #dce9e4;border-radius:13px}.milo-ai h3{display:flex;align-items:center;gap:7px;color:#2d5e4f;font-size:14px}.milo-ai p{font-size:12px;color:#607b72;margin:7px 0;line-height:1.5}
+
+/* Turn to face the direction of the occasional walk without mirroring the label. */
+.roaming .milo-launch .milo-dog{animation:milo-turn 30s steps(1,end) infinite}
+@keyframes milo-turn{0%,89%,100%{transform:scaleX(1)}64%,88%{transform:scaleX(-1)}}
+
+/* Keep the puppy out of the camera, sticker review and modal controls. */
+body:has(dialog[open]) .milo-lane,body:has(dialog[open]) .milo-panel,
+body:has(.sticker-panel) .milo-lane,body:has(.sticker-panel) .milo-panel,
+body:has(.beam) .milo-lane,body:has(.beam) .milo-panel{display:none}

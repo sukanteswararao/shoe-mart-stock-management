@@ -1,6 +1,7 @@
 "use client";
 
 import { checkGrid } from "./gridOcr";
+import { rectifyPaper, readFocusedFields, paragonLayout, fieldCanvas, identifyLayout } from "./labelVision";
 import { normalizeSize } from "./inventory";
 import { combineReadings, parseBarcodePayload, parseLabelText, preprocessImageForOcr } from "./labelParser";
 import { ItemType, QualityTier, ScannedLabel } from "./types";
@@ -58,13 +59,14 @@ export async function decodeBarcodeFromFile(file: File | Blob): Promise<string |
   // 2. Fallback to @zxing/browser (reliable on iOS Safari)
   try {
     const { BrowserMultiFormatReader } = await import("@zxing/browser");
-    const { DecodeHintType } = await import("@zxing/library");
-    const reader = new BrowserMultiFormatReader(new Map([[DecodeHintType.TRY_HARDER, true]]));
+    const { BarcodeFormat,DecodeHintType } = await import("@zxing/library");
+    const reader = new BrowserMultiFormatReader(new Map<import("@zxing/library").DecodeHintType,unknown>([
+      [DecodeHintType.TRY_HARDER, true],[DecodeHintType.POSSIBLE_FORMATS,[BarcodeFormat.QR_CODE,BarcodeFormat.CODE_128,BarcodeFormat.CODE_39,BarcodeFormat.EAN_13,BarcodeFormat.EAN_8,BarcodeFormat.UPC_A,BarcodeFormat.UPC_E,BarcodeFormat.ITF]]
+    ]));
     const url = URL.createObjectURL(file);
     try {
-      const result = await reader.decodeFromImageUrl(url);
-      const text = result?.getText()?.trim();
-      return text || null;
+      const result = await reader.decodeFromImageUrl(url).catch(()=>null);
+      return result?.getText()?.trim() || null;
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -126,7 +128,12 @@ export async function runOnDeviceOcr(
   defaults?: { itemType?: ItemType; qualityTier?: QualityTier; barcode?: string },
   onProgress?: (pct: number) => void
 ): Promise<ScannedLabel> {
-  const canvas = await preprocessImageForOcr(source);
+  let visualModel="";
+  const canvas = await preprocessImageForOcr(source,image=>{
+    const rectified=rectifyPaper(image);
+    visualModel=paragonLayout(rectified);
+    return rectified;
+  });
   const { createWorker, PSM } = await import("tesseract.js");
   let rejectScan!: (reason: unknown) => void;
   const failed = new Promise<never>((_, reject) => { rejectScan = reject; });
@@ -147,7 +154,29 @@ export async function runOnDeviceOcr(
           readings[0].mrp === readings[1].mrp) break;
     }
     const result = combineReadings(readings);
-    return await Promise.race([checkGrid(canvas,worker,PSM,result,texts.join("\n")),failed]).catch(()=>result);
+    const raw=texts.join("\n");
+    const grid=await Promise.race([checkGrid(canvas,worker,PSM,result,raw),failed]).catch(()=>result);
+    const focused=await Promise.race([readFocusedFields(canvas,worker,PSM,grid,raw,visualModel),failed]).catch(()=>grid);
+    // QR/barcodes occupy a different part of each label family. The selected
+    // label crop alone may be too small for a whole-image decoder.
+    const layout=visualModel?"paragon":identifyLayout(raw,focused);
+    if(layout==="paragon"||layout==="b4u"||layout==="bata"){
+      const {BrowserMultiFormatReader}=await import("@zxing/browser");
+      const {BarcodeFormat,DecodeHintType}=await import("@zxing/library");
+      const reader=new BrowserMultiFormatReader(new Map<import("@zxing/library").DecodeHintType,unknown>([
+        [DecodeHintType.TRY_HARDER,true],[DecodeHintType.POSSIBLE_FORMATS,[BarcodeFormat.QR_CODE,BarcodeFormat.CODE_128,BarcodeFormat.CODE_39,BarcodeFormat.EAN_13]]
+      ]));
+      const regions: [number,number,number,number][] = layout==="paragon"?[[.34,.49,.695,.76]]:
+        layout==="b4u"?canvas.width>canvas.height?[[.70,.62,.99,.87]]:[[.12,.50,.98,.64]]:
+        [[.035,.18,.34,.55],[.06,.72,.94,.96]];
+      for(const bounds of regions){
+        try{
+          const code=reader.decodeFromCanvas(fieldCanvas(canvas,bounds,true)).getText()?.trim();
+          if(code){focused.barcode=code;break;}
+        }catch{/* printed details still available */}
+      }
+    }
+    return focused;
   } finally {
     clearTimeout(timer);
     void pending.then(worker => worker.terminate()).catch(() => {});
@@ -166,7 +195,8 @@ export async function extractProductFromImage(
   const printed = await runOnDeviceOcr(file, defaults, pct =>
     onStatus?.(pct ? "Checking size and MRP..." : "Reading sticker text...")
   ).catch(() => null);
-  const barcode = await barcodePromise;
+  // Prefer a barcode decoded from this label over a distant code.
+  const barcode = printed?.barcode || await barcodePromise;
   const encoded = barcode ? parseBarcodePayload(barcode, defaults) : undefined;
   const qr = encoded?.confidence === "high" ? encoded : undefined;
   const ai = printed?.article && printed.size && printed.mrp && printed.company && printed.colour
@@ -182,6 +212,6 @@ export async function extractProductFromImage(
     sellingPrice: qr?.sellingPrice || mrp,
     colour: qr?.colour || printed?.colour || ai?.colour,
     source: qr ? "barcode" : printed ? "ocr" : ai ? "ai" : "barcode",
-    confidence: article && size && mrp ? "high" : "low",
+    confidence: article && size && mrp && company && (qr?.colour || printed?.colour || ai?.colour) ? "high" : "low",
   };
 }

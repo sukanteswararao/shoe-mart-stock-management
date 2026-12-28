@@ -74,21 +74,27 @@ export async function removeProduct(p: Product) {
 // Restore stock on a rejected sale, but never overwrite a newer change or
 // assume an ambiguous network response means the sale was rejected.
 async function writeSale(old: Product, next: Product, quantity: number, size: string,
-  price: number, previous?: Sale, paymentMode?: PaymentMode) {
+  price: number, previous?: Sale, paymentMode?: PaymentMode, orderId?: string) {
   const saved = await saveProduct(next);
   const values = { quantity, selling_price: price, total_amount: quantity * price };
   const table = supabase.from("sales");
   const sale = { ...values, product_id: old.id, product_name: getProductDisplayName(old), article_number: old.article, size };
+  let record = { ...sale, ...(paymentMode ? { payment_mode: paymentMode } : {}), ...(orderId ? {order_id:orderId} : {}) } as typeof sale & {payment_mode?: PaymentMode;order_id?:string};
   const request = previous
     ? (quantity ? table.update(values) : table.delete()).eq("id", previous.id)
         .eq("quantity", previous.quantity).eq("selling_price", previous.price)
-    : table.insert({ ...sale, ...(paymentMode ? { payment_mode: paymentMode } : {}) });
+    : table.insert(record);
   let result = await request.select("id").maybeSingle();
-  // Legacy shops may not have applied the optional payment_mode migration.
-  // Only retry an explicit missing-column rejection, never a transport error.
-  if (!previous && paymentMode && result.error?.code === "PGRST204" && result.error.message.includes("payment_mode")) {
-    result = await supabase.from("sales").insert({ ...sale, product_name: sale.product_name + " · [SM:" + paymentMode + "]" })
-      .select("id").maybeSingle();
+  // Older installations may lack order_id and/or payment_mode. Only retry explicit
+  // missing-column errors (the first insertion was rejected, not a transport error).
+  if (!previous) for(let i=0;i<2 && result.error?.code==="PGRST204";i++) {
+    if(record.order_id && result.error.message.includes("order_id")) {
+      const {order_id: omitted,...rest}=record; void omitted; record=rest;
+    } else if(record.payment_mode && result.error.message.includes("payment_mode")) {
+      const {payment_mode: mode,...rest}=record;
+      record={...rest,product_name:sale.product_name+" · [SM:"+mode+"]"};
+    } else break;
+    result=await table.insert(record).select("id").maybeSingle();
   }
   const { data, error, status } = result;
   if (!status || status >= 500)
@@ -121,6 +127,7 @@ export async function commitBatch(lines: Line[], mode: Mode, progress: (remainin
     throw Error("Selling price changed. Remove this pair and scan it again.");
   if (lines.some(l => (l.price ?? l.product.sellingPrice) <= 0))
     throw Error("Set a selling price for each article before confirming.");
+  const orderId = mode === "out" ? crypto.randomUUID() : undefined;
   let pending = [...lines];
   while (pending.length) {
     const first = pending[0];
@@ -134,7 +141,7 @@ export async function commitBatch(lines: Line[], mode: Mode, progress: (remainin
     } else {
       if (!old || next.sellingPrice !== first.product.sellingPrice)
         throw Error("Selling price changed. Remove this pair and scan it again.");
-      saved = await writeSale(old, next, first.quantity, first.size, first.price ?? next.sellingPrice, undefined, first.paymentMode);
+      saved = await writeSale(old, next, first.quantity, first.size, first.price ?? next.sellingPrice, undefined, first.paymentMode, orderId);
     }
     products = [saved, ...products.filter(p => p !== old)];
     pending = pending.filter(l => !group.includes(l));
