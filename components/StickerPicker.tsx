@@ -10,6 +10,7 @@ export function StickerPicker({file,regions,accept,cancel}:{
   const ref=useRef<HTMLDialogElement>(null);
   const [url,setUrl]=useState("");
   const [selected,setSelected]=useState<Region>();
+  const [manual,setManual]=useState(regions.length===0);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const origin=useRef<{x:number;y:number} | null>(null);
@@ -38,7 +39,8 @@ export function StickerPicker({file,regions,accept,cancel}:{
   const style=(r:Region)=>({left:r.x*100+"%",top:r.y*100+"%",width:r.w*100+"%",height:r.h*100+"%"});
   return <dialog ref={ref} className="editor picker" aria-label="Choose sticker" onCancel={e=>{e.preventDefault();cancel();}}>
     <div className="editor-head"><h2>Choose one sticker</h2><button className="icon" type="button" aria-label="Cancel crop" onClick={cancel}><X size={18}/></button></div>
-    <p>{regions.length ? "Tap a highlighted label or drag around one sticker." : "Drag around the sticker to read it again."}</p>
+    <p>{manual ? "Drag around one complete sticker." : "Tap a highlighted label to select it."}</p>
+    {!!regions.length && <div className="crop-mode"><button className="btn" type="button" disabled={busy} onClick={()=>{setManual(v=>!v);setSelected(undefined);setError("");}}><Crop size={16}/>{manual?"Show detected labels":"Draw crop"}</button></div>}
     <div className="crop-stage" onPointerDown={e=>{
       if(e.target!==e.currentTarget) return;
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -46,7 +48,7 @@ export function StickerPicker({file,regions,accept,cancel}:{
     }} onPointerMove={move} onPointerUp={e=>{move(e);origin.current=null;}} onPointerCancel={()=>{origin.current=null;}}>
       {url && /* eslint-disable-next-line @next/next/no-img-element */
         <img src={url} alt="Select a box label" draggable={false}/>}
-      {!selected && regions.map((box,i)=><button key={i} type="button" className="crop-box" style={style(box)}
+      {!selected && !manual && regions.map((box,i)=><button key={i} type="button" className="crop-box" style={style(box)}
         aria-label={"Sticker "+(i+1)} onClick={()=>setSelected(box)}>{i+1}</button>)}
       {selected && <span className="crop-box selected" style={style(selected)}/>}
     </div>

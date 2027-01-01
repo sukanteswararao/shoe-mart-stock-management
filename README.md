@@ -15,6 +15,19 @@ Set NEXT_PUBLIC_REPORT_PHONE in the deployment environment for a default WhatsAp
 
 Run `node --test tests/stock.test.mjs` for the in-memory shop tests. Use Try sample sticker for a read-only preview. For manual OCR checks, upload tests/fixtures/sample-box.jpg (Paragon 01, Black, 8, ₹599) and tests/fixtures/check-angle.jpg (Bata 821-4023, Brown, 10, ₹1,299). Cancel each review to leave stock unchanged.
 
+## Gemini Vision setup and photo checks
+
+1. Create a Gemini API key at https://aistudio.google.com/apikey. Keep it private.
+2. Add `GEMINI_API_KEY=your_key_here` to the existing `.env.local` (do not replace other settings). Optionally set `GEMINI_MODEL` to a supported Gemini vision model; see `gemini.env.example`. Never prefix the key with `NEXT_PUBLIC_`.
+3. Restart the local app. Scan In / Photo + shows the configured Gemini status. The app sends the current image to Gemini first and falls back to local OCR if the provider is unavailable or some fields are missing. Review all detected values before saving. Multiple stickers must be cropped to one for normal stock entry.
+4. Run `node tests/vision-photos.mjs` with the local server on port 3191. This checks every image in the project root without saving inventory. To use another folder or port, run `node tests/vision-photos.mjs "C:\\path\\to\\photos" http://127.0.0.1:3191`. The private report lists extracted labels, missing fields, and selected manually verified checkpoints. A filled field is not proof of accuracy; compare other outputs against the original labels. API usage may consume quota.
+
+For mobile use, upload or capture a clear photo of the entire sticker; crop to a single label if several boxes are in frame. The browser needs HTTPS to use live camera capture on a phone (localhost is allowed on the device itself).
+
+The scanner performs a focused second read for ambiguous joined article/size cells and difficult MRP cells. A conflicting size or unclear price requires review rather than guessing. The crop picker supports both detected labels and manual selection. For name-only labels, use the printed model as a shop article only after review. The browser OCR fallback may need to download its worker/language resources on first use.
+
+Local QA on 1 January 2027 processed all 24 private sticker photos with Gemini, with 222/235 manually selected field checks matching on the full-photo pass (46/47 MRP checks). Targeted mobile crop/review retests corrected the previously misread price and joined article/size fields; no extra leading 1 from the rupee symbol was observed. All 43 automated regression tests passed. Mobile layouts were checked at 360 × 800 and 390 × 844 with an isolated test inventory and live Gemini recognition; a physical phone camera and unseen labels still require shop-side validation. Private photos and QA reports are not included in Git.
+
 ## Getting Started
 
 First, run the development server:

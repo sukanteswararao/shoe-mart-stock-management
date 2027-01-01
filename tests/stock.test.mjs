@@ -461,3 +461,175 @@ test("New footwear label transcriptions support literal codes, sizes and colours
     assert.deepEqual([got.company,got.article,got.colour,got.size,got.mrp],want,raw);
   }
 });
+test("Fresh sticker overrides a saved barcode and never inherits missing sticker details", () => {
+  const {matchSticker}=load("stock");
+  const old={...newProduct({company:"Indus",article:"33612",colour:"CHR",mrp:329}),id:"old",barcodes:["shared"],barcodeSizes:{SHARED:"8"}};
+  const changed={source:"ocr",confidence:"high",barcode:"shared",company:"Indus",article:"6920",colour:"BR",size:"K9",mrp:239};
+  const fresh=matchSticker([old],changed);
+  assert.equal(fresh.product,undefined);
+  assert.equal(fresh.code,"");
+  assert.equal(fresh.conflict,true);
+  assert.equal(fresh.size,"K9");
+  const missing=matchSticker([old],{source:"ocr",confidence:"low",barcode:"shared",article:"33612"});
+  assert.equal(missing.product,undefined);
+  assert.equal(missing.size,"");
+  const same=matchSticker([old],{...changed,article:"33612",colour:"CHR",size:"9"});
+  assert.equal(same.product.id,"old");
+  assert.equal(same.size,"9");
+});
+test("Size options, zero quantities and GST-inclusive valuation round trip",()=>{
+  const {sizeCounts, priceTotals, checkCounts, suggestedSizes}=load("productDetails");
+  const p={...newProduct({company:"Bata",article:"NEW",colour:"Tan",mrp:300,purchasePrice:112,sellingPrice:224}),gstRate:12,sizeOptions:["7","8","K9"]};
+  const counts=sizeCounts(p,true,"8");
+  assert.deepEqual(counts,{"7":0,"8":1,"K9":0});
+  assert.equal(suggestedSizes.length,23);
+  assert.ok(suggestedSizes.includes("14")&&suggestedSizes.includes("K5")&&suggestedSizes.includes("K13"));
+  const received=preview([], [line(p,"8","",2),line(p,"K9","",1)],"in")[0];
+  const reloaded=mapDbProduct({id:"new",sizes_stock:buildSizesStockPayload(received),purchase_price:112,selling_price:224});
+  assert.deepEqual(sizeCounts(reloaded),{"7":0,"8":2,"K9":1});
+  assert.equal(reloaded.gstRate,12);
+  const totals=priceTotals(reloaded,sizeCounts(reloaded));
+  assert.equal(totals.pairs,3);assert.equal(totals.purchase,336);assert.equal(totals.retail,672);
+  assert.equal(totals.mrp,900);assert.equal(totals.profitPerPair,112);
+  assert.equal(totals.purchaseGst,36);assert.equal(totals.retailGst,72);
+  assert.throws(()=>checkCounts({"8":1.5}));
+  assert.equal(load("stock").searchProduct(reloaded,"size K9"),true);
+  assert.equal(load("stock").searchProduct(reloaded,"size 7"),false);
+});
+test("Local product colour suggestion uses foreground pixels, not the background",()=>{
+  const {suggestPhotoColour}=load("photoColour");
+  const w=40,h=40,data=new Uint8ClampedArray(w*h*4);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const inside=x>=10&&x<30&&y>=10&&y<30;
+    data.set(inside?[20,40,170,255]:[245,245,245,255],(y*w+x)*4);
+  }
+  assert.equal(suggestPhotoColour(data,w,h),"Blue");
+  assert.equal(suggestPhotoColour(new Uint8ClampedArray(w*h*4).fill(245),w,h),undefined);
+});
+
+test("Gemini response preserves actual sticker identity, price and size",()=>{
+  const {normalizeVisionResponse}=load("visionLabel");
+  const labels=normalizeVisionResponse({labels:[
+    {company:"Indus",article:"33612",model:"33612",colour:"CHR",size:"08",mrp:329,sizeOptions:[]},
+    {company:"Indus",article:"6920",model:"6920",colour:"BR",size:"K9",mrp:239,sizeOptions:["K5","K9","K13","K9"]},
+    {company:"B4U",article:"N-WALK-14",model:null,colour:"BLACK",size:"08/42",mrp:1199},
+    {company:"Local",article:"001",size:"07",mrp:229.5,colour:"Tan"},
+  ]});
+  assert.equal(labels.length,4);
+  assert.deepEqual(labels.map(p=>[p.article,p.colour,p.size,p.mrp]),[["33612","CHR","8",329],["6920","BR","K9",239],["N-WALK-14","BLACK","8",1199],["001","Tan","7",229.5]]);
+  assert.deepEqual(labels[1].sizeOptions,["K5","K9","K13"]);
+  assert.equal(labels[2].model,undefined);
+});
+
+test("Gemini unreadable sticker fields remain blank rather than invented",()=>{
+  const {normalizeVisionResponse}=load("visionLabel");
+  assert.deepEqual(normalizeVisionResponse({labels:[{company:null,article:"unknown",size:"not visible",mrp:null,colour:null}]}),[]);
+  const [p]=normalizeVisionResponse({labels:[{article:"METRO-69",size:"2",mrp:"229/-",colour:"TAN",company:null}]});
+  assert.equal(p.company,undefined);
+  assert.equal(p.mrp,229);
+  assert.equal(p.article,"METRO-69");
+});
+
+test("Rupee symbols never become a leading 1, but genuine thousands stay intact",()=>{
+  const {parsePrintedPrice,reconcileVisionPrice,reconcileScannedPrice,needsRupeeCheck}=load("mrp");
+  const {normalizeVisionResponse}=load("visionLabel");
+  for(const [value,expected] of [["₹199",199],["MRP Rs. ₹ 199.00",199],["₹229/-",229],["₹1,199.00",1199],["₹1199.00",1199],["Rs 1,299.50",1299.5],["₹159.50",159.5],["₹ 1 199",undefined]])assert.equal(parsePrintedPrice(value),expected,value);
+  assert.equal(reconcileVisionPrice(1199,"₹199.00"),199);
+  assert.equal(reconcileVisionPrice(1229,"₹229/-"),229);
+  assert.equal(reconcileVisionPrice(1159.5,"₹159.50"),159.5);
+  assert.equal(reconcileVisionPrice(1199,"₹1,199.00"),1199);
+  assert.equal(reconcileVisionPrice(1199,"1 199"),undefined);
+  assert.equal(reconcileVisionPrice(1399,"₹199"),undefined);
+  assert.equal(reconcileScannedPrice(1199,199,true),199);
+  assert.equal(reconcileScannedPrice(1199,199,false),undefined);
+  assert.equal(reconcileScannedPrice(1199,1199,true),1199);
+  assert.equal(reconcileScannedPrice(199,1199,true),undefined);
+  assert.ok(needsRupeeCheck(1199));assert.ok(!needsRupeeCheck(199));
+  const [a,b]=normalizeVisionResponse({labels:[{article:"01",mrp:1199,mrpText:"₹199.00"},{article:"02",mrp:1199,mrpText:"₹1199.00"}]});
+  assert.deepEqual([a.mrp,b.mrp],[199,1199]);
+  assert.equal(parseLabelText("MRP: ₹199.00").mrp,199);
+  assert.equal(parseLabelText("MRP: ₹1199.00").mrp,1199);
+  assert.equal(parseLabelText("MRP: 1 199.00").mrp,undefined);
+});
+
+test("Real sticker rupee templates distinguish ₹ from printed digits",()=>{
+  const {classifyGlyph}=load("digitRecognition");
+  const {digitExamples}=load("digitExamples");
+  const {currencyExamples}=load("currencyExamples");
+  assert.equal(currencyExamples.length,3);
+  for(const [i,e] of currencyExamples.entries()){
+    const r=classifyGlyph({x:0,y:0,w:e.aspect,h:1,bits:e.bits},[...digitExamples,...currencyExamples.filter((_,j)=>i!==j)]);
+    assert.equal(r.digit,"₹");
+    assert.ok(r.distance<=.28&&r.margin>=.06,JSON.stringify(r));
+  }
+  for(const e of digitExamples){
+    const r=classifyGlyph({x:0,y:0,w:e.aspect,h:1,bits:e.bits},[...digitExamples,...currencyExamples]);
+    assert.equal(r.digit,e.digit);
+  }
+});
+
+test("Printed price punctuation and adjacent size cells stay separate",()=>{
+  const {parsePrintedPrice}=load("mrp");
+  const {reconcileJoinedArticleSize}=load("visionLabel");
+  assert.equal(parsePrintedPrice("349-00"),349);
+  assert.equal(parsePrintedPrice("₹199,50"),199.5);
+  assert.equal(parsePrintedPrice("₹1,199.00"),1199);
+  const ai={source:"ai",confidence:"low",company:"B4U",article:"FL-0211",model:"FL-0211",colour:"TAN",mrp:899};
+  const local={source:"ocr",confidence:"high",company:"B4U",article:"FL-02",size:"11",colour:"Tan",mrp:899,articleSizeSeparated:true};
+  const fixed=reconcileJoinedArticleSize(ai,local);
+  assert.deepEqual([fixed.article,fixed.model,fixed.size,fixed.mrp],["FL-02","FL-02","11",899]);
+  assert.equal(reconcileJoinedArticleSize(ai,{...local,articleSizeSeparated:false}),ai);
+  assert.equal(reconcileJoinedArticleSize(ai,{...local,mrp:799}),ai);
+  assert.equal(reconcileJoinedArticleSize(ai,{...local,colour:"BLUE"}),ai);
+  assert.equal(reconcileJoinedArticleSize({...ai,size:"8"},local).article,"FL-0211");
+});
+
+test("Sticker grid article names and colours are kept in separate cells",()=>{
+  const {normalizeVisionResponse}=load("visionLabel");
+  const [direct,grid,unconfirmed,modelOnly]=normalizeVisionResponse({labels:[
+    {company:"Goodland",model:"LEMON",colour:"PEACH",size:"8",mrp:299,rawText:"MRP 299/- ART LEMON COLOUR PEACH SIZE 8 GOODLAND"},
+    {company:"Goodland",colour:"LEMON PEACH",size:"7",mrp:299,rawText:"GOODLAND MRP ART COLOUR 299/- LEMON PEACH SIZE 7"},
+    {company:"Goodland",colour:"LEMON PEACH",size:"7",mrp:399,rawText:"GOODLAND MRP ART COLOUR 299/- LEMON PEACH SIZE 7"},
+    {company:"Paragon",model:"Cushion",colour:"BLUE",size:"8",mrp:149,rawText:"Cushion SIZE 8 MRP 149"},
+  ]});
+  assert.deepEqual([direct.article,direct.colour,grid.article,grid.colour],["LEMON","PEACH","LEMON","PEACH"]);
+  assert.equal(unconfirmed.article,undefined);
+  assert.equal(modelOnly.article,undefined);
+  const [s]=normalizeVisionResponse({labels:[{company:"GOODLAND",colour:"LEMON PEACH",size:"8",mrp:299,
+    rawText:"GOODLAND ART COLOUR 299/- LEMON PEACH SIZE 8 CONTENT ONE PAIR FOOTWEAR GOODLAND"}]});
+  assert.deepEqual([s.article,s.colour],["LEMON","PEACH"]);
+});
+
+test("An unconfirmed low Gemini MRP requires review rather than silently accepting misplaced decimals",()=>{
+  const {reconcileScannedPrice}=load("mrp");
+  assert.equal(reconcileScannedPrice(34.9),undefined);
+  assert.equal(reconcileScannedPrice(34.9,349),undefined);
+  assert.equal(reconcileScannedPrice(34.9,34.9),34.9);
+  assert.equal(reconcileScannedPrice(34.9,undefined,false,34.9),34.9);
+  assert.equal(reconcileScannedPrice(349),349);
+});
+
+test("Independent size conflicts require a fresh review, and printed model names outrank article fallback",()=>{
+  const {reconcileScannedSize,reconcilePrintedModel}=load("visionLabel");
+  assert.equal(reconcileScannedSize("9","5"),"");
+  assert.equal(reconcileScannedSize("05","5"),"5");
+  assert.equal(reconcileScannedSize("K5",undefined),"K5");
+  assert.equal(reconcileScannedSize(undefined,"8","9"),"");
+  const ai={company:"Paragon",article:"1125G",model:"1125G"};
+  const local={company:"Paragon",article:"1125G",model:"ParaLite"};
+  assert.equal(reconcilePrintedModel(ai,local,"1125G"),"ParaLite");
+  assert.equal(reconcilePrintedModel(ai,null,"1125G"),"1125G");
+});
+
+test("Focused crops correct joined size only with both cells and confirm decimal digits without guessing",()=>{
+  const {reconcileFocusedCells}=load("visionLabel");
+  const joined={company:"B4U",article:"FL-0211",model:"FL-0211",colour:"TAN",mrp:899};
+  assert.deepEqual(reconcileFocusedCells(joined,{article:"FL-02",size:"11"}),{...joined,article:"FL-02",model:"FL-02",size:"11"});
+  assert.equal(reconcileFocusedCells(joined,{article:"FL-01",size:"11"}),joined);
+  assert.equal(reconcileFocusedCells({...joined,size:"8"},{article:"FL-02",size:"11"}).article,"FL-0211");
+  const weak={company:"Gel-lite",article:"SALONI-5",size:"7",mrp:34.9};
+  assert.equal(reconcileFocusedCells(weak,{mrp:349,mrpText:"349"}).mrp,349);
+  assert.equal(reconcileFocusedCells(weak,{mrp:399,mrpText:"399"}).mrp,34.9);
+  assert.equal(reconcileFocusedCells(weak,{mrp:349,mrpText:"34.9"}).mrp,34.9);
+  assert.equal(reconcileFocusedCells({...weak,mrp:undefined},{mrp:349,mrpText:"349"}).mrp,349);
+});

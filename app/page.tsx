@@ -16,7 +16,7 @@ import { ShopAssistant } from "@/components/ShopAssistant";
 
 const tabs = [
   ["inventory", "Stock", LayoutGrid], ["in", "Scan In", ArrowDownLeft],
-  ["loose", "Loose +", Camera], ["out", "Sell", ArrowUpRight], ["sales", "Bills & Reports", ReceiptText],
+  ["loose", "Photo +", Camera], ["out", "Sell", ArrowUpRight], ["sales", "Bills & Reports", ReceiptText],
 ] as const;
 
 export default function Home() {
@@ -153,9 +153,9 @@ export default function Home() {
         <div key={tab} className="enter">
           {tab === "inventory" && <LedgerView products={products} sales={sales} loading={loading || offline}
             onEdit={setEditing} onChange={change} />}
-          {tab === "loose" && <LooseEntry busy={loading || saving || offline}
+          {tab === "loose" && <LooseEntry products={products} busy={loading || saving || offline}
             save={async lines => {
-              const ok = await run(() => commitBatch(lines,"in",()=>{}), "Loose item saved · " + lines[0].product.model);
+              const ok = await run(() => commitBatch(lines,"in",()=>{}), "Product saved · " + lines[0].product.model);
               if (ok) { setTab("inventory"); window.scrollTo(0,0); }
               return ok;
             }}/>}
@@ -190,7 +190,7 @@ export default function Home() {
             await run(() => removeProduct(editing), "Article deleted")) setEditing(undefined);
         }}/>}
       <WhatsAppReportSheet open={report} onClose={() => setReport(false)} products={products} sales={sales}/>
-      <ShopAssistant products={products} sales={sales} ready={!loading && !offline} hidden={!!editing || report || saving} onReport={() => setReport(true)}/>
+      <ShopAssistant products={products} sales={sales} ready={!loading && !offline} hidden={!!editing || report || saving || tab==="in" || tab==="out" || tab==="loose"} onReport={() => setReport(true)}/>
       {(notice || error) && <div role="status" className={"toast " + (error ? "failed" : "")}>
         {error || notice}<button aria-label="Dismiss" onClick={() => { setNotice(""); setError(""); }}><X size={17}/></button>
       </div>}

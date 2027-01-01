@@ -64,7 +64,7 @@ export function LedgerView({ products, sales, loading, onEdit, onChange }: {
       <div className="toolbar">
         <h2>Inventory <small>{filtered.length}</small></h2>
         <label className="find"><Search size={17}/>
-          <input type="search" aria-label="Search inventory" placeholder="Search article, brand or barcode"
+          <input type="search" aria-label="Search inventory" placeholder="Search stock by model, colour or size"
             value={search} onChange={e => setSearch(e.target.value)}/>
         </label>
         <button className="btn export" disabled={!filtered.length} onClick={() => exportInventoryCSV(filtered)}>

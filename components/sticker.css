@@ -90,6 +90,8 @@ body .editor.inline-review .btn{font-size:12px}
 
 .picker{width:min(680px,100vw);max-height:95dvh;overflow:auto}
 .picker>p{padding:10px 16px;font-size:13px;color:var(--muted)}
+.crop-mode{display:flex;padding:0 16px 10px;justify-content:flex-end}
+.crop-mode .btn{min-height:44px}
 .crop-stage{position:relative;width:fit-content;margin:auto;touch-action:none;user-select:none;overflow:hidden;cursor:crosshair}
 .crop-stage img{display:block;max-height:58dvh;max-width:100%;width:auto;pointer-events:none}
 .crop-stage .crop-box{position:absolute;display:grid;place-items:center;font-size:13px;background:#164edf44;border:2px solid #48ebdf;box-shadow:0 0 0 1px #0e2948;color:white;text-shadow:0 1px 3px black;border-radius:4px;min-height:0;min-width:0;padding:0}

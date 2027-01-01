@@ -50,6 +50,8 @@ export type ProductMeta = {
   costs?: { from: string; value: number }[];
   boxDetails?: Record<string, { colour: string; mrp: number }>;
   barcodeSizes?: Record<string, string>;
+  sizeOptions?: string[];
+  gstRate?: number;
 };
 
 export type Product = {
@@ -77,6 +79,8 @@ export type Product = {
   costs?: { from: string; value: number }[];
   boxDetails?: Record<string, { colour: string; mrp: number }>;
   barcodeSizes?: Record<string, string>;
+  sizeOptions?: string[];
+  gstRate?: number;
 };
 
 export type Sale = {
@@ -110,6 +114,9 @@ export type ScannedLabel = {
   article?: string;
   size?: string;
   mrp?: number;
+  mrpText?: string;
+  mrpSymbolVerified?: boolean;
+  articleSizeSeparated?: boolean;
   purchasePrice?: number;
   sellingPrice?: number;
   colour?: string;
@@ -118,6 +125,7 @@ export type ScannedLabel = {
   qualityTier?: QualityTier;
   nickname?: string;
   rawText?: string;
+  sizeOptions?: string[];
   source: "barcode" | "ocr" | "ai" | "matched";
   matchedProductId?: string;
   confidence: "high" | "medium" | "low";

@@ -150,6 +150,8 @@ export function buildSizesStockPayload(product: Product) {
     boxDetails: product.boxDetails || {},
     barcodeSizes: product.barcodeSizes || {},
     costs: product.costs,
+    sizeOptions: product.sizeOptions,
+    gstRate: product.gstRate ?? 0,
     revision: product.revision,
     lastScannedAt: product.lastScannedAt || new Date().toISOString(),
   };
@@ -192,6 +194,8 @@ export function mapDbProduct(row: any): Product {
     boxDetails: meta.boxDetails || {},
     barcodeSizes: meta.barcodeSizes || {},
     costs: meta.costs,
+    sizeOptions: Array.isArray(meta.sizeOptions) ? meta.sizeOptions.filter(isSize) : undefined,
+    gstRate: Number(meta.gstRate ?? 0),
     revision: meta.revision,
     lastScannedAt: meta.lastScannedAt,
   };

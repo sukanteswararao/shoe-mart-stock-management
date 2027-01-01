@@ -235,6 +235,9 @@ export function parseLabelText(
     const cleaned = value.replace(/^[ .:=-]*(?:\u20b9|\u00a3|\u20ac|[?₹¥%*]|RS\.?|INR|[ZTRF](?= *\d{3}))/,"")
       .replace(/^[ .:=\-]*(?:\([^)\n]{1,38}\))?[ .:=\-]*\n? */,"")
       .replace(/^(?:\u20b9|\u00a3|\u20ac|RS\.?|INR|[?])/,"").replace(/^[ .:=\-]*\n? */,"");
+    // A currency sign misread as a separated '1' is not a reliable price.
+    // Preserve actual four-digit and comma-separated amounts, e.g. 1,199.
+    if (/^1\s+\d{2,4}(?:[.,]\d{1,2})?(?!\d)/.test(cleaned)) return;
     const match = cleaned.match(/^(\d{1,2}, *\d{3}|\d(?: *\d){1,4})(?: *[.,-] *([0-9O]{1,2}))?(?![A-Z0-9]| *[.,/] *\d| *%| *\d)/);
     if (!match) return;
     const split=match[1].match(/^(\d{2,4}) (\d{2})$/);

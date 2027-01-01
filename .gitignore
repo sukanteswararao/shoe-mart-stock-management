@@ -44,3 +44,6 @@ next-env.d.ts
 
 # Private local sticker calibration photos. Keep original photos out of Git.
 /WhatsApp Image *.jpeg
+/sticker-qa-results/
+# Separate nested checkout; do not publish it as part of this repository.
+/shoe-mart/

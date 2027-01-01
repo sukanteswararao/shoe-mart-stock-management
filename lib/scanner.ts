@@ -1,14 +1,16 @@
 "use client";
 
+import { suggestedSizes, sortedSizes } from "./productDetails";
+import { suggestPhotoColour } from "./photoColour";
 import { checkGrid } from "./gridOcr";
 import { spatialLabelFields } from "./labelSpatial";
-import { matchLabelReferences } from "./labelCalibration";
-import { calibrationExamples } from "./calibrationExamples";
-import { canvasOf, stickerRegions } from "./stickerImage";
 import { rectifyPaper, readFocusedFields, paragonLayout, fieldCanvas, identifyLayout } from "./labelVision";
-import { normalizeSize } from "./inventory";
+import { normalizeSize, isSize, normalizeArticleKey, normalized } from "./inventory";
 import { combineReadings, parseBarcodePayload, parseLabelText, preprocessImageForOcr } from "./labelParser";
 import { ItemType, QualityTier, ScannedLabel } from "./types";
+import { needsRupeeCheck, reconcileScannedPrice } from "./mrp";
+import { reconcileFocusedCells, reconcileJoinedArticleSize, reconcilePrintedModel, reconcileScannedSize } from "./visionLabel";
+import { canvasOf, toPhoto } from "./stickerImage";
 
 const BARCODE_FORMATS = [
   "ean_13",
@@ -82,46 +84,83 @@ export async function decodeBarcodeFromFile(file: File | Blob): Promise<string |
 /**
  * Run optional server-side Vision AI extraction if GEMINI_API_KEY is configured.
  */
-async function tryAiLabelScan(file: Blob): Promise<ScannedLabel | null> {
+export class MultipleLabelsError extends Error {
+  constructor() { super("Multiple stickers detected. Crop or retake a photo of just one sticker."); }
+}
+async function encodeVisionImage(file:Blob,maxBytes:number,maxDimension=2500) {
+  let input=file;
+  if(input.size>maxBytes || !["image/jpeg","image/png","image/webp","image/heic","image/heif"].includes(input.type)) {
+    const image=await createImageBitmap(file);
+    const scale=Math.min(1,maxDimension/Math.max(image.width,image.height));
+    const canvas=document.createElement("canvas");
+    canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+    canvas.getContext("2d")?.drawImage(image,0,0,canvas.width,canvas.height);image.close();
+    input=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("Image conversion failed")),"image/jpeg",.92));
+  }
+  const bytes=new Uint8Array(await input.arrayBuffer());
+  let binary="";
+  for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  return {imageBase64:btoa(binary),mimeType:input.type||"image/jpeg"};
+}
+
+async function tryAiLabelScan(file: Blob, productPhoto = false, onStatus?: (msg:string)=>void, original?:Blob, focus?:"article-size"|"mrp"): Promise<ScannedLabel | null> {
   try {
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    let binary = "";
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-    }
-    const imageBase64 = btoa(binary);
-
-    const res = await fetch("/api/scan-label", {
-      method: "POST",
-      signal: AbortSignal.timeout(10000),
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        imageBase64,
-        mimeType: file.type || "image/jpeg",
-      }),
+    const status=await fetch("/api/scan-label",{cache:"no-store",signal:AbortSignal.timeout(4000)}).then(r=>r.ok?r.json():null);
+    if(!status?.configured||status.ready===false)return null;
+    onStatus?.("Gemini Vision is reading the current photo…");
+    // Keep the full sticker resolution for the cloud reader, with a size cap
+    // for very large phone camera images.
+    const wantContext=!!original&&original!==file&&!productPhoto;
+    const input=await encodeVisionImage(file,wantContext?5_000_000:7_500_000);
+    const context=wantContext?await encodeVisionImage(original!,1_800_000,1600).catch(()=>undefined):undefined;
+    const contextual=!!context&&context.imageBase64.length<3_500_000&&input.imageBase64.length+context.imageBase64.length<10_400_000;
+    const res=await fetch("/api/scan-label",{
+      method:"POST",signal:AbortSignal.timeout(40000),headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({...input,productPhoto,focus,...(contextual?{contextBase64:context.imageBase64,contextMimeType:context.mimeType}:{})}),
     });
-
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (!data?.available || !data?.parsed) return null;
-
-    const p = data.parsed;
+    if(!res.ok){onStatus?.("Gemini unavailable. Reading locally.");return null;}
+    const data=await res.json();
+    if(data?.multipleLabels&&!productPhoto)throw new MultipleLabelsError();
+    if(!data?.available||!data?.parsed){
+      onStatus?.("Gemini unavailable. Reading locally.");
+      window.dispatchEvent(new Event("vision-health"));
+      return null;
+    }
+    window.dispatchEvent(new Event("vision-health"));
+    const p=data.parsed;
     return {
-      company: p.company || undefined,
-      brand: p.company || undefined,
-      article: p.article || undefined,
-      size: normalizeSize(String(p.size || "")),
-      mrp: p.mrp ? Number(p.mrp) : undefined,
-      sellingPrice: p.mrp ? Number(p.mrp) : undefined,
-      colour: p.colour || undefined,
-      source: "ai",
-      confidence: p.article ? "high" : "medium",
+      company:p.company,brand:p.company,article:p.article,model:p.model||p.article,
+      sizeOptions:Array.isArray(p.sizeOptions)?p.sizeOptions.map(String).map(normalizeSize).filter(isSize):undefined,
+      size:normalizeSize(p.size),mrp:p.mrp,mrpText:p.mrpText,sellingPrice:p.mrp,colour:p.colour,
+      rawText:p.rawText,source:"ai",
+      confidence:p.company&&(p.article||p.model)&&p.colour&&p.size&&p.mrp?"high":"low",
     };
-  } catch {
+  } catch(error) {
+    if(error instanceof MultipleLabelsError)throw error;
     return null;
   }
+}
+
+// A single targeted retry for recognized problematic layouts. Only the
+// current sticker is used; a different box's model/size can never supply it.
+async function focusedVisionRead(file:Blob,ai:ScannedLabel,onStatus?:(msg:string)=>void) {
+  const company=normalized(ai.company||"");
+  const joined=company==="B4U"&&!!ai.article&&!ai.size&&!!ai.colour&&!!ai.mrp;
+  const price=company==="GEL-LITE"&&!!ai.article&&!!ai.size&&(!ai.mrp||ai.mrp<100);
+  if(!joined&&!price)return ai;
+  try {
+    const bitmap=await createImageBitmap(file);
+    const scale=Math.min(1,1500/Math.max(bitmap.width,bitmap.height));
+    const frame=canvasOf(bitmap.width*scale,bitmap.height*scale);
+    frame.getContext("2d")!.drawImage(bitmap,0,0,frame.width,frame.height);bitmap.close();
+    const canvas=rectifyPaper(frame);
+    if(canvas.width/canvas.height<1.15)return ai;
+    onStatus?.(joined?"Checking the separate article and size cells.":"Checking the printed MRP digits.");
+    const first=await toPhoto(fieldCanvas(canvas,joined?[.245,.005,.72,.38]:[.27,.38,.74,.65]));
+    const second=joined?await toPhoto(fieldCanvas(canvas,[.73,.015,.985,.63])):undefined;
+    const focused=await tryAiLabelScan(first,false,undefined,second,joined?"article-size":"mrp");
+    return reconcileFocusedCells(ai,focused);
+  } catch {return ai;}
 }
 
 /**
@@ -133,24 +172,10 @@ export async function runOnDeviceOcr(
   onProgress?: (pct: number) => void
 ): Promise<ScannedLabel> {
   let visualModel="";
-  let calibrated:ReturnType<typeof matchLabelReferences>;
   const canvas = await preprocessImageForOcr(source,image=>{
     visualModel=paragonLayout(image);
-    const thumb=canvasOf(image.width* Math.min(1,420/Math.max(image.width,image.height)),image.height* Math.min(1,420/Math.max(image.width,image.height)));
-    const tc=thumb.getContext("2d")!;tc.drawImage(image,0,0,thumb.width,thumb.height);
-    const regions: [number,number,number,number][]=[[0,0,1,1]];
-    const candidates=stickerRegions(tc.getImageData(0,0,thumb.width,thumb.height));
-    for(const r of candidates.filter(r=>r.w*r.h>.40&&r.w*r.h<.97).slice(0,2))regions.push([r.x,r.y,r.x+r.w,r.y+r.h]);
-    calibrated=matchLabelReferences(image.getContext("2d")!.getImageData(0,0,image.width,image.height),calibrationExamples,regions);
     return image;
   });
-  const known=calibrated?.result;
-  // All four independently verified printed fields make a fast local scan.
-  // No stock is saved here: the editable confirmation step remains required.
-  if(known?.company && known.article && known.size && known.mrp && known.colour) {
-    onProgress?.(100);
-    return {...defaults,...known, sellingPrice:known.mrp,source:"ocr",confidence:"high",rawText:"Matched individually verified printed label fields"};
-  }
   const { createWorker, PSM } = await import("tesseract.js");
   let rejectScan!: (reason: unknown) => void;
   const failed = new Promise<never>((_, reject) => { rejectScan = reject; });
@@ -180,14 +205,6 @@ export async function runOnDeviceOcr(
     const raw=texts.join("\n");
     const grid=await Promise.race([checkGrid(canvas,worker,PSM,result,raw),failed]).catch(()=>result);
     const focused=await Promise.race([readFocusedFields(canvas,worker,PSM,grid,raw,visualModel),failed]).catch(()=>grid);
-    if(known) {
-      // A partial visual match only supplies verified fields, not values that
-      // were unreadable in this photo.
-      Object.assign(focused,known);
-      if(known.mrp)focused.sellingPrice=known.mrp;
-      if(calibrated?.family==="paragon" && known.model && !/\bART(?:ICLE)?[ .:-]*(?:NO[ .:-]*|:)/i.test(raw))focused.article=undefined;
-      focused.rawText=[focused.rawText,"Verified visual fields: "+Object.keys(known).filter(k=>k!=="company"&&k!=="brand").join(", ")].filter(Boolean).join("\n");
-    }
     focused.confidence=focused.company&&focused.article&&focused.colour&&focused.size&&focused.mrp?"high":"low";
     // QR/barcodes occupy a different part of each label family. The selected
     // label crop alone may be too small for a whole-image decoder.
@@ -220,30 +237,72 @@ export async function extractProductFromImage(
   file: File | Blob,
   defaults: { itemType: ItemType; qualityTier: QualityTier },
   onStatus?: (msg: string) => void,
-  detectedCode?: string
+  detectedCode?: string,
+  originalSticker?: Blob
 ): Promise<ScannedLabel> {
   onStatus?.("Reading sticker...");
-  const barcodePromise = detectedCode || decodeBarcodeFromFile(file);
-  const printed = await runOnDeviceOcr(file, defaults, pct =>
-    onStatus?.(pct ? "Checking size and MRP..." : "Reading sticker text...")
-  ).catch(() => null);
+  const barcodePromise = decodeBarcodeFromFile(file);
+  // Cloud vision first: a phone doesn't have to run three OCR passes when
+  // Gemini has independently read the complete current sticker.
+  let ai=await tryAiLabelScan(file,false,onStatus,originalSticker);
+  if(ai)ai=await focusedVisionRead(file,ai,onStatus);
+  // Very low prices can be correct, but split decimal digits are a known
+  // failure mode on worn stickers. Give them an independent OCR reading.
+  // Name-only stickers (e.g. Cushion) have no article number to recover.
+  // A complete, isolated label need not start an expensive OCR worker just
+  // because a printed code is absent; the review form keeps article blank.
+  const complete=!!(ai?.company&&(ai.article||ai.model)&&ai.colour&&ai.size&&ai.mrp&&ai.mrp>=100&&!needsRupeeCheck(ai.mrp));
+  const printed=complete?null:await runOnDeviceOcr(file,defaults,pct=>
+    onStatus?.(pct?"Checking size and MRP…":"Reading sticker text locally…")).catch(()=>null);
+  ai=reconcileJoinedArticleSize(ai,printed);
   // Prefer a barcode decoded from this label over a distant code.
-  const barcode = printed?.barcode || await barcodePromise;
+  const barcode = printed?.barcode || await barcodePromise || detectedCode;
   const encoded = barcode ? parseBarcodePayload(barcode, defaults) : undefined;
   const qr = encoded?.confidence === "high" ? encoded : undefined;
-  const ai = printed?.article && printed.size && printed.mrp && printed.company && printed.colour
-    ? null : await tryAiLabelScan(file);
   if (!printed && !ai && !encoded) throw Error("Sticker reader unavailable. Check your connection and try again.");
-  const company = qr?.company || printed?.company || ai?.company;
-  const article = qr?.article || printed?.article || ai?.article;
-  const size = qr?.size || printed?.size || ai?.size;
-  const mrp = qr?.mrp || printed?.mrp || ai?.mrp;
+  const sameIdentity = !ai || !printed ||
+    ((!ai.article || !printed.article || normalizeArticleKey(ai.article)===normalizeArticleKey(printed.article)) &&
+     (!ai.company || !printed.company || normalized(ai.company)===normalized(printed.company)) &&
+     (!ai.colour || !printed.colour || normalized(ai.colour)===normalized(printed.colour)));
+  const local = sameIdentity ? printed : null;
+  const printedCompany = ai?.company || local?.company;
+  const printedArticle = ai?.article || local?.article;
+  const printedColour = ai?.colour || local?.colour;
+  const conflictingQr = qr && ((printedArticle && qr.article && normalizeArticleKey(printedArticle)!==normalizeArticleKey(qr.article)) ||
+    (printedCompany && qr.company && normalized(printedCompany)!==normalized(qr.company)) ||
+    (printedColour && qr.colour && normalized(printedColour)!==normalized(qr.colour)));
+  const safeQr = conflictingQr ? undefined : qr;
+  const company = ai?.company || local?.company || safeQr?.company;
+  const article = ai?.article || local?.article || safeQr?.article;
+  const size = reconcileScannedSize(ai?.size,local?.size,safeQr?.size);
+  const mrp = reconcileScannedPrice(ai?.mrp,local?.mrp,local?.mrpSymbolVerified,safeQr?.mrp);
+  const model=reconcilePrintedModel(ai??null,local??null,article) || safeQr?.model;
   return {
-    ...defaults, ...printed, barcode: barcode || undefined,
-    company, brand: qr?.brand || company, article, size, mrp,
-    sellingPrice: qr?.sellingPrice || mrp,
-    colour: qr?.colour || printed?.colour || ai?.colour,
-    source: qr ? "barcode" : printed ? "ocr" : ai ? "ai" : "barcode",
-    confidence: article && size && mrp && company && (qr?.colour || printed?.colour || ai?.colour) ? "high" : "low",
+    ...defaults, ...local, ...ai, barcode: conflictingQr ? undefined : barcode || undefined,
+    company, brand: company, article, size, mrp, model, sizeOptions: ai?.sizeOptions ? sortedSizes([...suggestedSizes,...ai.sizeOptions]) : undefined,
+    sellingPrice: mrp,
+    colour: ai?.colour || local?.colour || safeQr?.colour,
+    source: ai ? "ai" : printed ? "ocr" : "barcode",
+    confidence: sameIdentity && (article||model) && size && mrp && company && (safeQr?.colour || ai?.colour || local?.colour) ? "high" : "low",
   };
+}
+
+
+// Product photographs may not have a visible label. Never invent a model or a
+// range from a visually similar reference example.
+export async function inspectProductPhoto(file: Blob): Promise<ScannedLabel> {
+  const vision = await tryAiLabelScan(file, true);
+  if (vision && (vision.model || vision.colour || vision.article)) return vision;
+  const printed = await runOnDeviceOcr(file, { itemType: "Loose" }).catch(() => null);
+  let colour = printed?.colour;
+  if (!colour) try {
+    const image = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    canvas.width=80; canvas.height=Math.max(8,Math.round(80*image.height/image.width));
+    const ctx=canvas.getContext("2d");
+    if(ctx) { ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      colour=suggestPhotoColour(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height); }
+    image.close();
+  } catch { /* leave unknown colour blank */ }
+  return {...(printed || {source:"ocr" as const,confidence:"low" as const}),colour};
 }

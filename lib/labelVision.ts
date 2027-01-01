@@ -5,6 +5,8 @@ import { parseLabelText } from "./labelParser";
 import { digitMask } from "./gridOcr";
 import { numericGlyphs, classifyGlyph } from "./digitRecognition";
 import { digitExamples } from "./digitExamples";
+import { cropLeadingRupee } from "./currencyRecognition";
+import { parsePrintedPrice } from "./mrp";
 
 type Point = {x:number;y:number};
 type Bounds = [number,number,number,number];
@@ -239,28 +241,41 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
     }
   }
   async function price(bounds:Bounds,band=false){
-    const trained=learned(bounds,"price");
-    if(trained && (!result.mrp || result.mrp===trained)){result.mrp=result.sellingPrice=trained;diagnostics.push("MRP "+trained+" (trained digits)");return;}
     if(band)bounds=largeTextBand(canvas,bounds);
-    function value(text:string){
-      const clean=text.replace(/^[^0-9]+/,"").replace(/\s/g,"").replace(/\.$/,"");
-      const m=clean.match(/^(\d{2,4})(?:[.,-](\d{1,2}))?(?:\/?-?)$/);
-      if(!m)return;
-      const n=Number(m[1]+"."+(m[2]||"00"));return n>=30 && n<=9999?n:undefined;
+    const {width:w,height:h}=canvas;
+    const pixels=canvas.getContext("2d")!.getImageData(0,0,w,h).data;
+    const crop=cropLeadingRupee(pixels,w,h,bounds);
+    bounds=crop.bounds;
+    function save(n:number){
+      // Don't replace a price independently verified by the glyph reader
+      // with an unverified price from a different crop.
+      if(result.mrpSymbolVerified && !crop.removed && result.mrp!==n)return;
+      result.mrp=result.sellingPrice=n;
+      if(crop.removed)result.mrpSymbolVerified=true;
     }
-    const r=await read(bounds,"0123456789.,/-",psm.SINGLE_LINE);
+    const trained=learned(bounds,"price");
+    if(trained && (!result.mrp || result.mrp===trained)){save(trained);diagnostics.push("MRP "+trained+" (trained digits)");return;}
+    function value(text:string){
+      const exact=parsePrintedPrice(text);
+      if(exact!==undefined)return exact>=30&&exact<=9999?exact:undefined;
+      const normalized=text.trim().replace(/^[^0-9\u20b9]+/,"");
+      const n=parsePrintedPrice(normalized);
+      return n!==undefined&&n>=30&&n<=9999?n:undefined;
+    }
+    const priceCharacters="0123456789.,/-\u20b9RsINR";
+    const r=await read(bounds,priceCharacters,psm.SINGLE_LINE);
     const n=value(r.text);
-    if(n!==undefined && r.confidence>=62){result.mrp=result.sellingPrice=n;return;}
-    const second=await read(bounds,"0123456789.,/-",psm.SINGLE_WORD,false);
+    if(n!==undefined && r.confidence>=62){save(n);return;}
+    const second=await read(bounds,priceCharacters,psm.SINGLE_WORD,false);
     const n2=value(second.text);
     const slashPrice=r.text.replace(/^[^0-9]+/,"").replace(/\s/g,"").match(/^(\d{2,4})\/+[-/]?$/);
     const prefix=second.text.replace(/^[^0-9]+/,"").replace(/\s/g,"");
     if(layout==="sindhe" && slashPrice && new RegExp("^"+slashPrice[1]+"[1/|-]?$").test(prefix)) {
       const printed=Number(slashPrice[1]);
-      if(printed>=30&&printed<=9999){result.mrp=result.sellingPrice=printed;return;}
+      if(printed>=30&&printed<=9999){save(printed);return;}
     }
-    if((n!==undefined && n===n2) || (n2!==undefined && second.confidence>=65))result.mrp=result.sellingPrice=n2;
-    else if(n!==undefined && r.confidence>=30 && !result.mrp)result.mrp=result.sellingPrice=n;
+    if(n2!==undefined && (n===n2 || second.confidence>=65))save(n2);
+    else if(n!==undefined && r.confidence>=30 && !result.mrp)save(n);
   }
   async function article(bounds:Bounds,pattern:RegExp){
     const r=await read(bounds,"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-");
@@ -299,6 +314,8 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
     }
     case "paragonwhite": {
       result.company=result.brand="Paragon";
+      if(/\bPARA\s*LITE\b/i.test(raw))result.model="ParaLite";
+      else if(/\bSOLE\s*A\b/i.test(raw))result.model="Solea";
       const wide=canvas.width>canvas.height;
       await top([.01,.015,.99,wide?.43:.48],"Paragon");
       if(wide){
@@ -407,10 +424,14 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
       // brand/type evidence, never use the manufacturer address as the name.
       if(/B4U|RACE\b|N-?WALK-?\d/i.test(raw))result.company=result.brand="B4U";
       if(canvas.width>canvas.height){
+        const previousArticle=result.article,previousSize=result.size;
+        result.article=undefined;result.size=undefined;
         await article([.245,.005,.72,.38],/^[A-Z]{2}-\d{2,4}$/);
         await colour([.246,.365,.73,.51]);
         await price([.31,.50,.72,.65]);
         await size([.73,.015,.985,.63]);
+        if(result.article&&result.size)result.articleSizeSeparated=true;
+        else {result.article ||= previousArticle;result.size ||= previousSize;}
       }else{
         await article([.27,.045,.975,.22],/^N-?WALK-\d{1,3}$/);
         if(result.article?.startsWith("NWALK-"))result.article="N-"+result.article.slice(1);

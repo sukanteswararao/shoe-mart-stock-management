@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { Camera, Check, ImagePlus, Minus, Plus, ScanBarcode, Search, Trash2, X } from "lucide-react";
 import { formatINR, getAvailableForSize, getProductAvailable, getProductDisplayName, normalizeBarcode } from "@/lib/inventory";
 import { parseBarcodePayload, playScanFeedback } from "@/lib/labelParser";
-import { extractProductFromImage } from "@/lib/scanner";
-import { identity, Line, matchScan, Mode, newProduct, preview, searchProduct } from "@/lib/stock";
+import { extractProductFromImage, MultipleLabelsError } from "@/lib/scanner";
+import { identity, Line, matchScan, matchSticker, Mode, newProduct, preview, searchProduct } from "@/lib/stock";
 import { Product, ScannedLabel } from "@/lib/types";
 import { Checkout } from "./Checkout";
+import { VisionStatus } from "./VisionStatus";
 import { captureSticker, ChooseSticker, isolateSticker, Region } from "@/lib/stickerImage";
 import { StickerPicker } from "./StickerPicker";
 import { CameraScanner } from "./CameraScanner";
@@ -38,6 +39,8 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
   const [status, setStatus] = useState("");
   const [warning, setWarning] = useState("");
   const [rearm, setRearm] = useState(0);
+  const [scanGun, setScanGun] = useState(false);
+  const lookup = useRef<HTMLInputElement>(null);
 
 
   const newest = lines.at(-1);
@@ -54,6 +57,9 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
   catch (err) { conflict = err instanceof Error ? err.message : "Review the list."; }
   const matches = catalog.filter(p => (loose ? p.itemType==="Loose" : p.itemType==="Box") && searchProduct(p, query));
   const controlsDisabled = busy || !!conflict;
+  useEffect(()=>{
+    if(scanGun && !controlsDisabled && !loose) lookup.current?.focus();
+  },[scanGun,controlsDisabled,loose]);
 
   function fail(message: string) {
     playScanFeedback("error");
@@ -132,26 +138,34 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
         setStatus("Reading label.");
         try {
           label = await extractProductFromImage(file, { itemType: "Box", qualityTier: "Company" },
-            msg => { if (token === scanId.current) setStatus(msg); }, raw);
-          ({ product, size, code } = matchScan(sample ? [] : catalog, label));
-          const savedBox = code && catalog.find(p=>p.barcodes.includes(code));
-          if (savedBox && label.company && label.article && label.colour &&
-              identity(savedBox) !== identity(newProduct(label))) {
-            if (sale) return fail("Sticker differs from saved barcode. Select the matching product.");
-            product = undefined;
-            issue = "Barcode conflict. Check the sticker before adding.";
+            msg => { if (token === scanId.current) setStatus(msg); }, raw, originalSticker);
+          const fresh = matchSticker(sample ? [] : catalog, label);
+          product = fresh.product; size = fresh.size; code = fresh.code;
+          if (fresh.conflict) issue = "Barcode belongs to another article. Review this sticker; the old barcode is not linked.";
+          if (label.confidence!=="high" || !label.company || !(label.article||label.model) || !label.colour || !label.size || !label.mrp)
+            issue += " Some details could not be read. Check the current sticker.";
+          else if(!label.article && label.model && !sale)
+            issue += " No article code printed. Use the model name or enter your own article.";
+          if (!sale) {
+            // Populate only from the current photo. Saved commercial fields
+            // are usable only for an exact company/article/colour match.
+            const current = newProduct(label);
+            const item = product ? {...product, company:current.company, article:current.article,
+              colour:current.colour, mrp:current.mrp, model:current.model || product.model,
+              sizeOptions:product.sizeOptions, sellingPrice:product.sellingPrice} : current;
+            setDraft({product:item, code, size, known:!!product, rawText:label.rawText,
+              issue, sample, sticker:file, originalSticker, photo:sample||product?undefined:file});
+            return;
           }
-          if (!savedBox && (!label.company || !label.colour || !label.article)) product = undefined;
-          if (label.size && size && label.size !== size) {
-            issue = "Sticker size " + label.size + " differs from saved size " + size + ". Check the size.";
-            size = "";
+        } catch(error) {
+          if(error instanceof MultipleLabelsError && token===scanId.current && !sample) {
+            // The cloud reader also checks for multiple stickers. Let the
+            // user draw a tighter crop rather than opening an empty form.
+            setPicker({file:originalSticker||file,regions:[]});
+            return;
           }
-          if (product && (!label.article || !label.size || !label.mrp)) {
-            const missing = [!label.article && "article", !label.size && "size", !label.mrp && "MRP"].filter(Boolean);
-            issue += " Check " + missing.join(", ") + ". Unclear on sticker.";
-          }
-        } catch {
-          issue = "Could not read sticker. Check your connection, retake the photo or type the details.";
+          issue = error instanceof Error ? error.message : "Could not read sticker. Retake or enter the details.";
+          product = undefined; size = ""; code = ""; label = {source:"ocr", confidence:"low"};
         }
       }
       if (token !== scanId.current) return;
@@ -186,38 +200,40 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
       <div className="panel tools" id="scanner">
         {sale && <div className="alternates">{["Box","Loose"].map((name,i)=>
           <button className={"btn "+(loose===!!i?"primary":"")} key={name} disabled={busy}
-            onClick={()=>{setLoose(!!i); setCamera(false); setQuery("");setWarning("");}}>{name}</button>)}</div>}
+            onClick={()=>{setLoose(!!i); setCamera(false); setScanGun(false); setQuery("");setWarning("");}}>{name}</button>)}</div>}
         {!loose && <>
-        <div className="between"><h2>{sale ? "Scan a box" : "Scan a sticker"}</h2>
+        <div className="between tool-heading"><h2>{sale ? "Scan a box" : "Scan a sticker"}</h2>
           <span className="count">{lines.length} {lines.length === 1 ? "entry" : "entries"} · {pairs} {pairs === 1 ? "pair" : "pairs"}</span>
         </div>
-        {newest && <button className="scan-result" onClick={() => document.getElementById("queue")?.scrollIntoView({ block: "start" })}>
-          <span><strong>#{newest.product.article} · {newest.product.colour || "Colour unknown"} · Size {newest.size}</strong>
+        <div className="mb-3"><VisionStatus/></div>
+        {newest && !camera && !draft && !status && <button className="scan-result" onClick={() => document.getElementById("queue")?.scrollIntoView({ block: "start" })}>
+          <span><small className="subline">Last added to batch</small><strong>#{newest.product.article} · {newest.product.colour || "Colour unknown"} · Size {newest.size}</strong>
           <span className="subline">MRP {newest.product.mrp ? formatINR(newest.product.mrp) : "—"} · Selling {formatINR(newest.price ?? newest.product.sellingPrice)}</span></span>
           <span className="link">Review</span></button>}
         {camera ? <>
           <CameraScanner mode={mode} active busy={controlsDisabled} rearm={rearm}
-            actionLabel="Read sticker" hintText="Fit the whole sticker" overlayPrimary={newest ? newest.product.article + " · Size " + newest.size : ""}
+            actionLabel="Read sticker" hintText="Fit the whole sticker" overlayPrimary={undefined}
             statusText={status} onBarcodeDetected={(code, video, zoom) => scan(code, undefined, video, false, false, zoom)}
             onCaptureFrame={file => scan("",file)}/>
           <div className="between">
             {sale ? <button className="link" disabled={busy} onClick={() => setRearm(n => n+1)}>Scan same code again</button> : <span className="subline">Fit one full sticker in the frame</span>}
             <button className="btn" onClick={() => setCamera(false)}>Stop camera</button>
           </div>
-        </> : !draft && <button className="scan-start" disabled={controlsDisabled} onClick={() => setCamera(true)}>
+        </> : !draft && <button className="scan-start" disabled={controlsDisabled} onClick={() => {setScanGun(false);setCamera(true);}}>
           <ScanBarcode size={49} strokeWidth={1.5}/>
           <span className="btn primary"><Camera size={19}/>Start camera</span>
           <span>{sale ? "Scan multiple boxes, then confirm together." : "Show the whole sticker and tap Read sticker."}</span>
         </button>}
         {!sale && draft && <ProductEditor initial={draft.product} busy={saving || blocked} close={() => setDraft(undefined)} scan={{...draft,mode}}
-          onSave={async (product,photo,sizes,code)=>{
-            const [size,quantity] = Object.entries(sizes || {})[0];
+          onSave={async (product,photo,sizes,code,detectedSize)=>{
             const existing = catalog.find(p=>identity(p)===identity(product));
-            const item = existing ? {...existing, mrp:product.mrp, purchasePrice:product.purchasePrice} : {
-              ...newProduct(),company:product.company,brand:product.company,article:product.article,model:product.model,
-              colour:product.colour,mrp:product.mrp,purchasePrice:product.purchasePrice,sellingPrice:product.sellingPrice
-            };
-            await add([{product:item,photo,size,quantity,code:normalizeBarcode(code || ""),price:product.sellingPrice}]);
+            const item = existing ? {...existing, mrp:product.mrp, purchasePrice:product.purchasePrice,
+              sellingPrice:product.sellingPrice, gstRate:product.gstRate, sizeOptions:product.sizeOptions,
+              model:product.model || existing.model} : {...product,id:""};
+            const selected=Object.entries(sizes || {}).filter(([,q])=>q>0);
+            const barcodeSize = detectedSize && selected.some(([s])=>s===detectedSize) ? detectedSize : selected.length===1 ? selected[0][0] : "";
+            await add(selected.map(([size,quantity],i)=>({product:item,photo:i===0?photo:undefined,size,quantity,
+              code:size===barcodeSize?normalizeBarcode(code || ""):"",price:product.sellingPrice})));
           }}/>}
         {!draft && <>
         {!sale && <div className="sticker-actions">
@@ -241,6 +257,8 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
               }}/>
           </label>
           {!sale && <button className="btn" disabled={controlsDisabled} onClick={() => open()}><Plus size={17}/>New article</button>}
+          <button type="button" className={"btn "+(scanGun?"primary":"")} aria-pressed={scanGun} disabled={controlsDisabled}
+            onClick={()=>{setCamera(false);setQuery("");setScanGun(!scanGun);if(!scanGun)lookup.current?.focus();}}><ScanBarcode size={17}/>{scanGun?"Barcode scanner on":"Barcode scanner"}</button>
         </div>
         </>}
         </>}
@@ -249,9 +267,10 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
             scanId.current++; lock.current = false; setStatus("");
           }}>Cancel</button></p>}
         {(warning || conflict) && <p role="alert" className="problem">{warning || conflict}</p>}
-        {!draft && <form className="lookup" onSubmit={e => { e.preventDefault(); if (query.trim() && !loose) void scan(query.trim()); }}>
-          <label className="find"><Search size={17}/><input type="search" aria-label="Article or barcode"
-            placeholder={loose ? "Model name or sticker rate" : "Search or type barcode"} value={query} onChange={e => setQuery(e.target.value)}/></label>
+        {!draft && scanGun && !loose && <p className="subline" role="status">Scan a barcode with your connected pen (Enter suffix). New codes need a sticker photo.</p>}
+        {!draft && <form className="lookup" onSubmit={e => { e.preventDefault(); const code=query.trim(); if (code && !loose) {if(scanGun)setQuery("");void scan(code);} }}>
+          <label className="find"><Search size={17}/><input ref={lookup} type={scanGun?"text":"search"} inputMode={scanGun?"none":"search"} autoComplete="off" aria-label="Article or barcode"
+            placeholder={loose ? "Search model or price" : "Search article or barcode"} value={query} onChange={e => setQuery(e.target.value)}/></label>
           {!loose && <button className="btn" disabled={controlsDisabled || !query.trim()}>Scan</button>}
         </form>}
         {!draft && (!!query || !camera) && <div className={loose ? "photo-grid" : "matches"}>

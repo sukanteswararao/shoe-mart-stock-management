@@ -1,0 +1,22 @@
+const nullableString = { type: ["string", "null"] };
+const labelSchema = {
+  type:"object",
+  properties:{
+    company:nullableString, article:nullableString, model:nullableString, colour:nullableString, size:nullableString,
+    mrp:{type:["number","null"]}, mrpText:nullableString,
+    sizeOptions:{type:"array",items:{type:"string"}},
+    rawText:nullableString,
+  },
+  required:["company","article","model","colour","size","mrp","mrpText","sizeOptions","rawText"],
+};
+export const schema={type:"object",properties:{labels:{type:"array",items:labelSchema}},required:["labels"]};
+export const rules = `Read the CURRENT photo only; do not reuse sample labels or prior results.
+Each sticker is a separate entry. Do not combine details from different boxes. Order visible stickers top-to-bottom, then left-to-right.
+Read the actual brand logo printed on the SAME box/label; inspect the artwork outside the sticker too. Examples of logo spellings: B4U, Paragon, Walkaroo, Walkline, Bata, Goodland, Zengo, Gel-lite, Indus, Indus Gold, Redwood, Today, Orose, Florex, Sindhe. The list is not exhaustive; never assign a brand from another box. Ignore factory addresses, customer care, legal text, certification codes, packing date and QR/barcode numbers. A manufacturer name is not the brand unless the matching brand is visibly printed.
+Article: the printed ART, Article No, STYLE, ITEM, or explicit model code when no article exists. Preserve punctuation and leading zeroes. Model: printed model name or number; if not separately printed, use the explicit article/model code, not a guessed name. For an item with only a printed model NAME (e.g. Princess or Cushion), return model and leave article null; never invent a code.
+Colour: literal printed value, retaining meaningful colour words or abbreviations. Size: literal shop size (1-14, K5-K13, M1 etc, remove leading zero from numeric sizes); for UK/EU pair like 8/42 return 8. On a side-by-side sticker the large separate size numerals can touch the end of the article code; use their cell/heading, not an appended article digit. Never use cm, EU measurements, quantity or category.
+MRP: only the clearly printed maximum retail price including tax, decimal rupees. FIRST transcribe the exact isolated MRP value into mrpText, including the currency marker and each visible digit. The Indian rupee symbol ₹ has two horizontal strokes at the top and a slanted lower stroke: it is a CURRENCY SYMBOL, NEVER the digit 1, 7, R or any price digit. Inspect it separately from the first numeral. ₹199 = 199, NOT 1199; ₹229 = 229, NOT 1229; ₹349.00 = 349, NOT 1349. A genuine ₹1,199.00 or ₹1199.00 has four numeric digits AFTER the symbol and must remain 1199. Do not remove a genuine numeral 1. Count the digits after ₹ or Rs before returning the numeric mrp. Re-read decimal placement: 349/- means 349, never 34.90; 239.00 means 239; 159.50 means 159.5. Insert a decimal point only where one is actually printed. Read MRP independently of size and quantity. Do not use handwritten discount, purchase cost, barcode, price per unit, quantity, date or certification. If the price or leading symbol is unclear, return null for mrp and mrpText instead of guessing.
+For grid stickers, align each value vertically with its column heading. ART can contain only letters (e.g. a model word); read that cell as article, not as part of the adjacent COLOUR cell. If heading row is MRP | ART | COLOUR, transcribe the values in that order in rawText. Look for any separate series/model name in the artwork immediately above the same label, for example ParaLite or Solea, and return it only if visible. For stacked boxes, independently inspect the actual SIZE cell on every label, even when neighbouring stickers share the same model or price. Never copy the size next to it; distinguish the printed 5 and 9 shapes, and mentally turn rotated labels upright. For worn prices, inspect the digit spacing: an ink blemish between the last two digits is not a decimal separator. A decimal separator must be clearly printed; if uncertain, leave the price blank.
+sizeOptions: only an explicit printed size range/list, otherwise []. rawText: short verbatim evidence for product fields only (no personal/manufacturer/contact information).
+If a field is not visible or unreadable return null. Do not invent numbers or complete missing digits. No cross-label mixing. Return JSON matching the schema.`;
+

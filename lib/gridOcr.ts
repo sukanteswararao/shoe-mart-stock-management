@@ -1,6 +1,8 @@
 import type { Worker, PSM } from "tesseract.js";
 import type { ScannedLabel } from "./types";
 import { canvasOf } from "./stickerImage";
+import { cropLeadingRupee } from "./currencyRecognition";
+import { parsePrintedPrice } from "./mrp";
 
 type Bounds = [number,number,number,number];
 
@@ -87,6 +89,8 @@ export async function checkGrid(canvas:HTMLCanvasElement,worker:Worker,psm:typeo
   const row=tall && priceRow(data,w,h);
   if(!indus && !row) return result;
   async function read(bounds:Bounds,price=false) {
+    const crop=price?cropLeadingRupee(data,w,h,bounds):{bounds,removed:false};
+    bounds=crop.bounds;
     const mask=digitMask(data,w,h,bounds,price);
     if(!mask) return;
     const field=canvasOf(mask.w,mask.h);
@@ -96,10 +100,14 @@ export async function checkGrid(canvas:HTMLCanvasElement,worker:Worker,psm:typeo
     mask.ink.forEach((black,i)=>{if(black) image.data.fill(0,i*4,i*4+3);});
     ctx.putImageData(image,0,0);
     for(const layout of [psm.SINGLE_LINE,psm.RAW_LINE]) {
-      await worker.setParameters({tessedit_pageseg_mode:layout,tessedit_char_whitelist:"0123456789"});
+      await worker.setParameters({tessedit_pageseg_mode:layout,tessedit_char_whitelist:price?"0123456789\u20b9":"0123456789"});
       const scan=(await worker.recognize(field)).data;
       const digits=scan.text.trim();
-      if(digits.length===mask.count && /^\d+$/.test(digits) && scan.confidence>=60) return Number(digits);
+      const n=price?parsePrintedPrice(digits):/^\d+$/.test(digits)?Number(digits):undefined;
+      if(digits.length===mask.count && n!==undefined && scan.confidence>=60){
+        if(price&&crop.removed&&n>=100)result.mrpSymbolVerified=true;
+        return n;
+      }
     }
   }
   const size=await read(row?[.23,row[1]+.012,.495,row[3]-.014]:[.052,.211,.265,.485]);
