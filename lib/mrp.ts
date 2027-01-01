@@ -45,9 +45,21 @@ export function reconcileScannedPrice(ai?: number, local?: number, symbolVerifie
   // Small prices may be legitimate, but an unreadable separator can turn
   // a three-digit sticker (349) into 34.9. An isolated low AI value without
   // independent matching evidence must be reviewed instead of prefilled.
-  if (ai !== undefined && ai < 100 && local === undefined && barcode !== ai) return undefined;
+  if (ai !== undefined && (ai < 100 || needsRupeeCheck(ai)) && local === undefined && barcode !== ai) return undefined;
+  if (ai === undefined && needsRupeeCheck(local) && !symbolVerified && barcode !== local) return undefined;
   if (ai !== undefined && local !== undefined && ai !== local) {
     return symbolVerified && extraLeadingOne(ai, local) ? local : undefined;
   }
   return ai ?? local ?? barcode;
+}
+
+// Independently read the printed MRP a second time, not a previous model
+// price or a barcode. Always require matching literal numeric evidence.
+export function confirmVisionPrice(first?:number, second?:number, firstText?:string, secondText?:string):number|undefined {
+  if(second===undefined || parsePrintedPrice(secondText)!==second)return;
+  if(first===second && parsePrintedPrice(firstText)===first)return second;
+  // When a single leading 1 is disputed, the correct read must be explicit
+  // about the currency glyph. Otherwise leave it for manual review.
+  if(first!==undefined && firstText && hasCurrencyMarker(secondText) &&
+    extraLeadingOne(first,second) && !hasCurrencyMarker(firstText))return second;
 }

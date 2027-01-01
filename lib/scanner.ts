@@ -8,7 +8,7 @@ import { rectifyPaper, readFocusedFields, paragonLayout, fieldCanvas, identifyLa
 import { normalizeSize, isSize, normalizeArticleKey, normalized } from "./inventory";
 import { combineReadings, parseBarcodePayload, parseLabelText, preprocessImageForOcr } from "./labelParser";
 import { ItemType, QualityTier, ScannedLabel } from "./types";
-import { needsRupeeCheck, reconcileScannedPrice } from "./mrp";
+import { confirmVisionPrice, reconcileScannedPrice } from "./mrp";
 import { reconcileFocusedCells, reconcileJoinedArticleSize, reconcilePrintedModel, reconcileScannedSize } from "./visionLabel";
 import { canvasOf, toPhoto } from "./stickerImage";
 
@@ -103,10 +103,10 @@ async function encodeVisionImage(file:Blob,maxBytes:number,maxDimension=2500) {
   return {imageBase64:btoa(binary),mimeType:input.type||"image/jpeg"};
 }
 
-async function tryAiLabelScan(file: Blob, productPhoto = false, onStatus?: (msg:string)=>void, original?:Blob, focus?:"article-size"|"mrp"): Promise<ScannedLabel | null> {
+async function tryAiLabelScan(file: Blob, productPhoto = false, onStatus?: (msg:string)=>void, original?:Blob, focus?:"article-size"|"mrp"|"mrp-label"): Promise<ScannedLabel | null> {
   try {
     const status=await fetch("/api/scan-label",{cache:"no-store",signal:AbortSignal.timeout(4000)}).then(r=>r.ok?r.json():null);
-    if(!status?.configured||status.ready===false)return null;
+    if(!status?.configured||status.ready===false){if(status)window.dispatchEvent(new CustomEvent("vision-health",{detail:status}));return null;}
     onStatus?.("Gemini Vision is reading the current photo…");
     // Keep the full sticker resolution for the cloud reader, with a size cap
     // for very large phone camera images.
@@ -118,15 +118,20 @@ async function tryAiLabelScan(file: Blob, productPhoto = false, onStatus?: (msg:
       method:"POST",signal:AbortSignal.timeout(40000),headers:{"Content-Type":"application/json"},
       body:JSON.stringify({...input,productPhoto,focus,...(contextual?{contextBase64:context.imageBase64,contextMimeType:context.mimeType}:{})}),
     });
-    if(!res.ok){onStatus?.("Gemini unavailable. Reading locally.");return null;}
+    if(!res.ok){
+      const data=await res.json().catch(()=>({}));
+      onStatus?.("Gemini unavailable. Reading locally.");
+      window.dispatchEvent(new CustomEvent("vision-health",{detail:{configured:true,ready:false,verified:false,reason:data.reason||"vision-api-error"}}));
+      return null;
+    }
     const data=await res.json();
     if(data?.multipleLabels&&!productPhoto)throw new MultipleLabelsError();
     if(!data?.available||!data?.parsed){
       onStatus?.("Gemini unavailable. Reading locally.");
-      window.dispatchEvent(new Event("vision-health"));
+      window.dispatchEvent(new CustomEvent("vision-health",{detail:data}));
       return null;
     }
-    window.dispatchEvent(new Event("vision-health"));
+    window.dispatchEvent(new CustomEvent("vision-health",{detail:data}));
     const p=data.parsed;
     return {
       company:p.company,brand:p.company,article:p.article,model:p.model||p.article,
@@ -137,6 +142,7 @@ async function tryAiLabelScan(file: Blob, productPhoto = false, onStatus?: (msg:
     };
   } catch(error) {
     if(error instanceof MultipleLabelsError)throw error;
+    if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent("vision-health",{detail:{configured:true,ready:false,verified:false,reason:"vision-unreachable"}}));
     return null;
   }
 }
@@ -251,7 +257,14 @@ export async function extractProductFromImage(
   // Name-only stickers (e.g. Cushion) have no article number to recover.
   // A complete, isolated label need not start an expensive OCR worker just
   // because a printed code is absent; the review form keeps article blank.
-  const complete=!!(ai?.company&&(ai.article||ai.model)&&ai.colour&&ai.size&&ai.mrp&&ai.mrp>=100&&!needsRupeeCheck(ai.mrp));
+  let verifiedPrice:number|undefined;
+  let priceRead:ScannedLabel|null=null;
+  if(ai){
+    onStatus?.("Double-checking the printed MRP digits.");
+    priceRead=await tryAiLabelScan(file,false,undefined,undefined,"mrp-label");
+    verifiedPrice=confirmVisionPrice(ai.mrp,priceRead?.mrp,ai.mrpText,priceRead?.mrpText);
+  }
+  const complete=!!(ai?.company&&(ai.article||ai.model)&&ai.colour&&ai.size&&verifiedPrice!==undefined);
   const printed=complete?null:await runOnDeviceOcr(file,defaults,pct=>
     onStatus?.(pct?"Checking size and MRP…":"Reading sticker text locally…")).catch(()=>null);
   ai=reconcileJoinedArticleSize(ai,printed);
@@ -275,7 +288,15 @@ export async function extractProductFromImage(
   const company = ai?.company || local?.company || safeQr?.company;
   const article = ai?.article || local?.article || safeQr?.article;
   const size = reconcileScannedSize(ai?.size,local?.size,safeQr?.size);
-  const mrp = reconcileScannedPrice(ai?.mrp,local?.mrp,local?.mrpSymbolVerified,safeQr?.mrp);
+  // Never silently accept a value when the separate price-only read disagrees.
+  // If Gemini is unavailable, use the independent local OCR/barcode evidence.
+  const mrp = verifiedPrice!==undefined
+    ? (local?.mrp!==undefined&&local.mrp!==verifiedPrice?undefined:verifiedPrice)
+    : ai && priceRead && ai.mrp!==undefined && priceRead.mrp!==undefined && ai.mrp!==priceRead.mrp
+      ? (local?.mrpSymbolVerified && local.mrp===priceRead.mrp ? local.mrp : undefined)
+      : ai ? (local?.mrp!==undefined || safeQr?.mrp!==undefined
+        ? reconcileScannedPrice(ai.mrp,local?.mrp,local?.mrpSymbolVerified,safeQr?.mrp) : undefined)
+      : reconcileScannedPrice(undefined,local?.mrp,local?.mrpSymbolVerified,safeQr?.mrp);
   const model=reconcilePrintedModel(ai??null,local??null,article) || safeQr?.model;
   return {
     ...defaults, ...local, ...ai, barcode: conflictingQr ? undefined : barcode || undefined,

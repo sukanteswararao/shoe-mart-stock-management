@@ -363,3 +363,6 @@ nav button{min-width:0}
   nav svg{height:17px;width:17px}
   .confirm,.inline-review>form>.editor-foot{position:static}
 }
+.vision-health { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.vision-health .btn { min-height:44px; white-space:normal; }
+.vision-health .scan-engine { max-width:100%; white-space:normal; overflow-wrap:anywhere; }

@@ -26,6 +26,34 @@ const { parseLabelText, parseBarcodePayload, combineReadings } = load("labelPars
 const product = newProduct({article: "01", company: "Paragon"});
 const line = (product, size, code, quantity = 1) => ({ product, size, code, quantity });
 
+test("Unknown and local brands never default to Redwood from an article code",()=>{
+  const {identifyLayout}=load("labelVision");
+  const raw="ART NO: R-001\nSIZE 7\nCOL: TAN\nMRP: \u20b9199/-";
+  assert.equal(parseLabelText(raw).company,undefined);
+  assert.equal(identifyLayout(raw,parseLabelText(raw)),"");
+  assert.equal(parseLabelText("BRAND: City Walk\n"+raw).company,"City Walk");
+  assert.equal(parseLabelText("REDWOOD\n"+raw).company,"Redwood");
+  const {normalizeVisionResponse}=load("visionLabel");
+  const [unknown,actual,newBrand]=normalizeVisionResponse({labels:[
+    {company:"Redwood",brandText:null,article:"R-001",rawText:raw},
+    {company:"Redwood",brandText:"REDWOOD",article:"R-001",rawText:"REDWOOD\n"+raw},
+    {company:"City Walk",brandText:"CITY WALK",article:"R-001",rawText:"CITY WALK\n"+raw},
+  ]});
+  assert.equal(unknown.company,undefined);assert.equal(actual.company,"Redwood");assert.equal(newBrand.company,"City Walk");
+});
+test("Independent MRP confirmation rejects incorrect digits and preserves genuine 1199",()=>{
+  const {confirmVisionPrice,reconcileScannedPrice}=load("mrp");
+  assert.equal(confirmVisionPrice(199,199,"\u20b9199","199/-"),199);
+  assert.equal(confirmVisionPrice(1199,1199,"\u20b91,199","\u20b91199.00"),1199);
+  assert.equal(confirmVisionPrice(1199,199,"1199","\u20b9199"),199);
+  assert.equal(confirmVisionPrice(1199,199,"\u20b91199","\u20b9199"),undefined);
+  assert.equal(confirmVisionPrice(249,299,"\u20b9249","\u20b9299"),undefined);
+  assert.equal(confirmVisionPrice(199,199,undefined,"\u20b9199"),undefined);
+  assert.equal(reconcileScannedPrice(1199),undefined);
+  assert.equal(reconcileScannedPrice(undefined,1199),undefined);
+  assert.equal(reconcileScannedPrice(undefined,1199,true),1199);
+});
+
 test("Paragon 01 stays grouped after ten intervening articles", () => {
   const lines = [line(product,"7","12345678")];
   for (let i = 0; i < 10; i++)

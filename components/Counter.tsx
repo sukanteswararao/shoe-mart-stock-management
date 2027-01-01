@@ -144,6 +144,8 @@ export function Counter({ mode, products, lines, setLines, blocked, saving, conf
           if (fresh.conflict) issue = "Barcode belongs to another article. Review this sticker; the old barcode is not linked.";
           if (label.confidence!=="high" || !label.company || !(label.article||label.model) || !label.colour || !label.size || !label.mrp)
             issue += " Some details could not be read. Check the current sticker.";
+          if(!label.company) issue += " Company not visible: enter the actual brand, or Unbranded if there is none.";
+          if(!label.mrp) issue += " MRP could not be confirmed. Enter the printed price manually.";
           else if(!label.article && label.model && !sale)
             issue += " No article code printed. Use the model name or enter your own article.";
           if (!sale) {

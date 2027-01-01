@@ -2,17 +2,17 @@ const nullableString = { type: ["string", "null"] };
 const labelSchema = {
   type:"object",
   properties:{
-    company:nullableString, article:nullableString, model:nullableString, colour:nullableString, size:nullableString,
+    company:nullableString, brandText:nullableString, article:nullableString, model:nullableString, colour:nullableString, size:nullableString,
     mrp:{type:["number","null"]}, mrpText:nullableString,
     sizeOptions:{type:"array",items:{type:"string"}},
     rawText:nullableString,
   },
-  required:["company","article","model","colour","size","mrp","mrpText","sizeOptions","rawText"],
+  required:["company","brandText","article","model","colour","size","mrp","mrpText","sizeOptions","rawText"],
 };
 export const schema={type:"object",properties:{labels:{type:"array",items:labelSchema}},required:["labels"]};
 export const rules = `Read the CURRENT photo only; do not reuse sample labels or prior results.
 Each sticker is a separate entry. Do not combine details from different boxes. Order visible stickers top-to-bottom, then left-to-right.
-Read the actual brand logo printed on the SAME box/label; inspect the artwork outside the sticker too. Examples of logo spellings: B4U, Paragon, Walkaroo, Walkline, Bata, Goodland, Zengo, Gel-lite, Indus, Indus Gold, Redwood, Today, Orose, Florex, Sindhe. The list is not exhaustive; never assign a brand from another box. Ignore factory addresses, customer care, legal text, certification codes, packing date and QR/barcode numbers. A manufacturer name is not the brand unless the matching brand is visibly printed.
+Read the actual brand name printed on the SAME box/label. First transcribe the visible brand letters verbatim in brandText, then set company from those letters. Include brandText in rawText. If no readable brand name exists, return null for BOTH company and brandText, even if an article, familiar sticker shape, colour, or manufacturer is visible. NEVER predict the brand from an article prefix, label template or earlier photo. Accept new brands without a predefined list. Ignore factory addresses, customer care, legal text, certification codes, packing date and QR/barcode numbers. A manufacturer name is not the brand unless the matching brand is visibly printed.
 Article: the printed ART, Article No, STYLE, ITEM, or explicit model code when no article exists. Preserve punctuation and leading zeroes. Model: printed model name or number; if not separately printed, use the explicit article/model code, not a guessed name. For an item with only a printed model NAME (e.g. Princess or Cushion), return model and leave article null; never invent a code.
 Colour: literal printed value, retaining meaningful colour words or abbreviations. Size: literal shop size (1-14, K5-K13, M1 etc, remove leading zero from numeric sizes); for UK/EU pair like 8/42 return 8. On a side-by-side sticker the large separate size numerals can touch the end of the article code; use their cell/heading, not an appended article digit. Never use cm, EU measurements, quantity or category.
 MRP: only the clearly printed maximum retail price including tax, decimal rupees. FIRST transcribe the exact isolated MRP value into mrpText, including the currency marker and each visible digit. The Indian rupee symbol ₹ has two horizontal strokes at the top and a slanted lower stroke: it is a CURRENCY SYMBOL, NEVER the digit 1, 7, R or any price digit. Inspect it separately from the first numeral. ₹199 = 199, NOT 1199; ₹229 = 229, NOT 1229; ₹349.00 = 349, NOT 1349. A genuine ₹1,199.00 or ₹1199.00 has four numeric digits AFTER the symbol and must remain 1199. Do not remove a genuine numeral 1. Count the digits after ₹ or Rs before returning the numeric mrp. Re-read decimal placement: 349/- means 349, never 34.90; 239.00 means 239; 159.50 means 159.5. Insert a decimal point only where one is actually printed. Read MRP independently of size and quantity. Do not use handwritten discount, purchase cost, barcode, price per unit, quantity, date or certification. If the price or leading symbol is unclear, return null for mrp and mrpText instead of guessing.

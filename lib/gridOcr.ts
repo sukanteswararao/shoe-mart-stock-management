@@ -82,7 +82,7 @@ export function digitMask(data:Uint8ClampedArray,width:number,height:number,boun
 export async function checkGrid(canvas:HTMLCanvasElement,worker:Worker,psm:typeof PSM,
   result:ScannedLabel,text:string) {
   const {width:w,height:h}=canvas;
-  const indus=w>h && (result.company==="Indus" || /FOOTPRINT|LADIES/i.test(text)) && /\b(?:COL|ART|SIZE)\b/i.test(text);
+  const indus=w>h && result.company==="Indus" && /\b(?:COL|ART|SIZE)\b/i.test(text);
   const tall=h>w*1.1 && /ART\s*N[O0]|COMMODITY|COLOU?R/i.test(text);
   if(!indus && !tall) return result;
   const {data}=canvas.getContext("2d")!.getImageData(0,0,w,h);

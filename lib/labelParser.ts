@@ -156,13 +156,13 @@ export function parseLabelText(
   if (/\b(?:WALKAROO|VEKESY\s*FOOTCARE|WALKARO[O0]\.IN)\b/.test(source) ||
       /\bW(?:G|GR|L|C)?[0-9S]{3,7}\b/.test(upper) && /\b(?:SIZE|MRP)\b/.test(upper) && /BIS|6721|COMMODITY/.test(source)) company="Walkaroo";
   if (/\b(?:SALONI|BALONI)\s*-\s*\d+\b/.test(upper) && /FINE\s+POLYME/i.test(source)) company="Gel-lite";
-  if (/\bCOMFY\s*-\s*P\s*-\s*\d+\b/.test(upper) && /\b(?:SIZE|MRP|COLOUR)\b/.test(upper)) company="Walkline";
+  // A model code alone cannot identify the company.
   if (/\b(?:ZENGO|ZEN\s*GO)\b/.test(source) || /\bAURA\s*-\s*\d+\b/.test(upper) && /LAKSHMI\s+FOOTW/i.test(source)) company="Zengo";
   if (/\bIPAD\s*-\s*\d+\b/.test(upper) && /\b(?:TODAY|SAI INTERNATIONAL)\b/.test(source)) company="Today";
-  if (/\b(?:GOODLAND|GOANTANP)\b/.test(source) || /MRP\s+ART\s*\[?COL(?:OU?R)?\b/.test(upper) && /CONTENT ONE PAIR/i.test(upper)) company="Goodland";
-  if (/\b(?:[1I]G|NG)\s*-\s*\d{3}\b/.test(upper) && /A-?ONE|MEHANDI|INDUS/.test(source)) company="Indus Gold";
+  if (/\b(?:GOODLAND|GOANTANP)\b/.test(source)) company="Goodland";
+  if (/\bINDUS\s*GOLD\b/.test(source)) company="Indus Gold";
   if (!company && /\bN-?WALK-?\d+\b/.test(upper) && /RACE|B4U/.test(source)) company="B4U";
-  if (!company && /\bR-\d{3}\b/.test(upper) && /\bART\s*NO\b/.test(upper) && /\bSIZE\b/.test(upper)) company="Redwood";
+  // R-001 and similar article codes are not brand identifiers.
 
   let article = "";
   const articlePatterns = [

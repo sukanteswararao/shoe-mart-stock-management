@@ -160,13 +160,16 @@ export function identifyLayout(text:string,label:ScannedLabel) {
   if(/RACE\s+IN[DPU][DU]STRIES|N-?WALK-?\d|\bB4U\b/.test(t) || (/\bRACE\b/.test(t)&&/\bFL-\d{2,4}\b/.test(t)))return "b4u";
   if(/ORTHO\s*-?\s*[1I]|ORTHO.?CARE/.test(t) && !/BATA|COMFIT/.test(t))return "ortho";
   if(/(?:IG|1G|NG)\s*-\s*\d{3}/.test(t) && /MEHANDI|A-?ONE|INDUS/.test(t))return "indusgold";
-  if(/R-\d{3}/.test(t)&&/SIZE|MRP/.test(t))return "redwood";
+  if(label.company==="Redwood" || /\bREDWOOD\b/.test(t))return "redwood";
   if(/WALKLINE|WALK\s+LINE/.test(t))return "walkline";
   if(/OROSE|OFM\s*-\s*\d{3}/.test(t))return "orose";
   return "";
 }
 
 export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,psm:typeof PSM,label:ScannedLabel,raw:string,visualModel="",calibratedLayout?:string) {
+  // Layout similarity is not proof of brand. Unknown labels use generic OCR
+  // rather than applying fixed coordinate templates from a different box.
+  if (!label.company) return label;
   let layout=calibratedLayout || (visualModel ? "paragon" : identifyLayout(raw,label));
   // A Sindhe sticker often prints its brand vertically on the left. Some
   // other local brands print all product fields below the factory address.
@@ -184,6 +187,8 @@ export async function readFocusedFields(canvas:HTMLCanvasElement,worker:Worker,p
     if(/WALKL[I1L]NE|WALKUNE|WALKLINE|WALKLNE/i.test(brand))layout="walkline";
   }
   if(!layout) return label;
+  const layoutBrands:Record<string,string>={walkaroo:"Walkaroo",paragonwhite:"Paragon",paragon:"Paragon",zengo:"Zengo",today:"Today",goodland:"Goodland",gellite:"Gel-lite",indus:"Indus",florex:"Florex",sindhe:"Sindhe",ortho:"Ortho Care",b4u:"B4U",indusgold:"Indus Gold",bata:"Bata",redwood:"Redwood",walkline:"Walkline",orose:"Orose"};
+  if(layoutBrands[layout]?.toUpperCase()!==label.company.toUpperCase())return label;
   const result={...label};
   // Work in the sticker coordinate system, not the camera frame.
   canvas=rectifyPaper(canvas);

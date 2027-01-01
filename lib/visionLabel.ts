@@ -18,11 +18,20 @@ export function normalizeVisionLabel(value:unknown): VisionLabel | undefined {
   const size=normalizeSize(rawSize?.replace(/^(\d{1,2})\s*\/\s*\d{2}$/,"$1"));
   const mrpText=cleanText(p.mrpText,60);
   const price=reconcileVisionPrice(p.mrp,mrpText);
+  const rawText=cleanText(p.rawText,1000);
+  const suppliedCompany=cleanText(p.company);
+  const brandText=cleanText(p.brandText);
+  // New API responses must include literal printed brand evidence. Retain
+  // support for older saved QA payloads that predate the field.
+  const literal=(s:string)=>s.toUpperCase().replace(/[^A-Z0-9]+/g," ").trim();
+  const company="brandText" in p ? (suppliedCompany && brandText && rawText &&
+    literal(suppliedCompany)===literal(brandText) &&
+    (" "+literal(rawText)+" ").includes(" "+literal(brandText)+" ") ? suppliedCompany : undefined) : suppliedCompany;
   const result:VisionLabel={
-    company:cleanText(p.company), article:cleanText(p.article), model:cleanText(p.model), colour:cleanText(p.colour),
+    company, article:cleanText(p.article), model:cleanText(p.model), colour:cleanText(p.colour),
     size:isSize(size)?size:undefined, mrp:price, mrpText,
     sizeOptions:Array.isArray(p.sizeOptions)?[...new Set(p.sizeOptions.map(clean=>normalizeSize(cleanText(clean))).filter(isSize))]:undefined,
-    rawText:cleanText(p.rawText,1000),
+    rawText,
   };
   // Alphabetic article names (e.g. a word under ART) are valid article
   // identifiers. Recover only from this sticker's transcribed headings, not
